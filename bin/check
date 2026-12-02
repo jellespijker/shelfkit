@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""What the kit may reach (docs/adr/0001), checked on every source it has.
+
+- No source of the kit includes a header of an app: a quoted include is a file
+  of the kit; an angled one is Qt's, the standard library's, or a system
+  library's named in SYSTEM_HEADERS below.
+- shelfkit_core uses Qt Core and Qt Network and no other Qt module, Qt Quick
+  least of all: in what its sources include, and (--core-binary) in what a
+  binary holding all of it is linked to.
+
+Run by the `boundaries` test (tests/tests.cmake), or alone: bin/check.
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE)
+SOURCES = ("*.h", "*.cpp")
+# Folders whose files a quoted include may name, beside the including file's own.
+INCLUDE_ROOTS = ("src", "tests")
+# Folders that hold shelfkit_core and its tests.
+CORE_FOLDERS = ("src/shelfkit/core", "tests/core")
+CORE_QT_MODULES = ("QtCore", "QtNetwork")
+# The core's tests are Qt tests, so they use Qt Test as well.
+CORE_TEST_QT_MODULES = (*CORE_QT_MODULES, "QtTest")
+# Qt libraries a binary of shelfkit_core alone may need (QtTest: it is a test).
+CORE_QT_LIBRARIES = ("libQt6Core", "libQt6Network", "libQt6Test")
+# Headers of system libraries the kit uses, found by pkg-config in CMakeLists.txt.
+# A header of an app never goes here.
+SYSTEM_HEADERS: tuple[str, ...] = ()
+
+
+def qt_module_dirs(include_dirs: list[Path]) -> dict[str, Path]:
+    """The header folder of each Qt module shelfkit_core may use."""
+    return {d.name: d for d in include_dirs if d.name in CORE_TEST_QT_MODULES}
+
+
+def default_qt_include_dirs() -> list[Path]:
+    flags = subprocess.run(
+        ["pkg-config", "--cflags-only-I", "Qt6Core", "Qt6Network", "Qt6Test"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    return [Path(flag[2:]) for flag in flags]
+
+
+def check_quoted(root: Path, source: Path, name: str) -> str | None:
+    if name.endswith(".moc"):
+        return None  # moc's output for this very file
+    places = [source.parent, *(root / folder for folder in INCLUDE_ROOTS)]
+    if not any((place / name).is_file() for place in places):
+        return f'"{name}" is not a file of the kit'
+    return None
+
+
+def check_angled(root: Path, name: str) -> str | None:
+    if name.startswith("shelfkit/"):
+        if not (root / "src" / name).is_file():
+            return f"<{name}> is not a file of the kit"
+        return None
+    if name.startswith("Q") or name in SYSTEM_HEADERS:
+        return None
+    if "/" not in name and "." not in name:
+        return None  # the standard library
+    return (f"<{name}> is not Qt's, the standard library's or the kit's; a system "
+            "library's header is named in SYSTEM_HEADERS (bin/check)")
+
+
+def check_core(name: str, angled: bool, modules: dict[str, Path], allowed: tuple[str, ...]) -> str | None:
+    """A core source's include stays within the core, Qt Core and Qt Network."""
+    if not angled or name.startswith("shelfkit/"):
+        if "shelfkit/quick/" in name or name.startswith("quick/"):
+            return f"{name} is of shelfkit_quick, which shelfkit_core never uses"
+        return None
+    if not name.startswith("Q"):
+        return None
+    module, _, header = name.rpartition("/")
+    if module and module not in allowed:
+        return f"<{name}> is not of Qt Core or Qt Network, all shelfkit_core may use"
+    folders = [modules[module]] if module else [modules[m] for m in allowed]
+    if not any((folder / header).is_file() for folder in folders):
+        return f"<{name}> is not of Qt Core or Qt Network, all shelfkit_core may use"
+    return None
+
+
+def check_sources(root: Path, qt_include_dirs: list[Path]) -> list[str]:
+    modules = qt_module_dirs(qt_include_dirs)
+    missing = [m for m in CORE_TEST_QT_MODULES if m not in modules]
+    if missing:
+        return [f"no header folder of {', '.join(missing)} among {[str(d) for d in qt_include_dirs]}"]
+    problems = []
+    sources = sorted(p for folder in INCLUDE_ROOTS for pattern in SOURCES
+                     for p in (root / folder).rglob(pattern))
+    if not sources:
+        return [f"no source found under {root}: nothing was checked"]
+    for source in sources:
+        relative = source.relative_to(root).as_posix()
+        in_core = any(relative.startswith(folder + "/") for folder in CORE_FOLDERS)
+        text = source.read_text(encoding="utf-8")
+        for match in INCLUDE.finditer(text):
+            quoted, angled = match.group(1), match.group(2)
+            name = quoted or angled
+            problem = check_quoted(root, source, name) if quoted else check_angled(root, name)
+            if problem is None and in_core:
+                allowed = CORE_TEST_QT_MODULES if relative.startswith("tests/") else CORE_QT_MODULES
+                problem = check_core(name, angled is not None, modules, allowed)
+            if problem:
+                line = text.count("\n", 0, match.start()) + 1
+                problems.append(f"{relative}:{line}: {problem}")
+    return problems
+
+
+def check_binary(binary: Path) -> list[str]:
+    """A binary that holds all of shelfkit_core needs no Qt library but the core's."""
+    dynamic = subprocess.run(["readelf", "-d", str(binary)], capture_output=True, text=True, check=True).stdout
+    needed = re.findall(r"\(NEEDED\).*\[(.+?)\]", dynamic)
+    if not needed:
+        return [f"{binary}: no library it needs was found: nothing was checked"]
+    return [f"{binary.name}: shelfkit_core is linked to {library}"
+            for library in needed
+            if library.startswith("libQt") and library.split(".")[0] not in CORE_QT_LIBRARIES]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--qt-include-dirs", help="Qt's header folders, separated by ':' (default: pkg-config's)")
+    parser.add_argument("--core-binary", type=Path, help="a binary linked to shelfkit_core alone, whole")
+    args = parser.parse_args()
+
+    if args.qt_include_dirs:
+        qt_include_dirs = [Path(d) for d in args.qt_include_dirs.split(":") if d]
+    else:
+        qt_include_dirs = default_qt_include_dirs()
+    problems = check_sources(args.root, qt_include_dirs)
+    if args.core_binary:
+        problems += check_binary(args.core_binary)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if not problems:
+        print("bin/check: the kit keeps to itself.")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

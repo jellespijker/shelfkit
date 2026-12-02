@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    # The apps that compile the kit in ship as Arch packages built against Arch's Qt, so it's tested there.
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for the checkout
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+
+      - name: Install what the kit is built and checked with
+        # The kit has no package of its own (docs/adr/0001), so this is the one list of what it needs.
+        run: pacman -S --noconfirm --needed base-devel cmake pkgconf python qt6-base qt6-declarative
+
+      - name: Set up an ordinary user
+        # As a desktop builds it, and as the apps' tests run.
+        run: |
+          useradd -m tester
+          chown -R tester .
+
+      - name: Build
+        # A compiler warning fails it (SHELFKIT_WARNINGS_AS_ERRORS).
+        run: su tester -c bin/build
+
+      - name: Test
+        # Offscreen: the kit's tests, what it may reach (bin/check), and the kit inside a stand-in app.
+        run: su tester -c bin/test
