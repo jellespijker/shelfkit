@@ -1,4 +1,4 @@
-# omakit
+# shelfkit
 
 Parts shared by apps that each keep a collection and a knowledge graph of it. The kit
 knows nothing of what an app collects.

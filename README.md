@@ -1,4 +1,4 @@
-# omakit
+# shelfkit
 
 The few parts that Omabook and a second Qt Quick app by the same author, not yet
 published, would otherwise each write: C++23 and Qt 6, MIT.
@@ -9,8 +9,8 @@ to a commit and compiles it into its own binary. Why, and what never goes in her
 
 | Target | Holds | May use |
 |---|---|---|
-| `omakit_core` | what runs with no window | Qt Core, Qt Network |
-| `omakit_quick` | what is drawn | `omakit_core`, Qt Quick |
+| `shelfkit_core` | what runs with no window | Qt Core, Qt Network |
+| `shelfkit_quick` | what is drawn | `shelfkit_core`, Qt Quick |
 
 Nothing is in it yet. First to come: the graph view (a force-directed layout and its
 canvas); then a provider of language models with a main and a quick tier.

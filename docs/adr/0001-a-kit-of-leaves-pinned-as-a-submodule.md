@@ -26,8 +26,8 @@ the second yet) and a provider with tiers.
   "collection" would tie two schemas' migrations together.
 - **The desktop theme is not in the kit.** Both apps carry the same file from the
   Omarchy app template; a fix to it goes to the template.
-- **Two static targets.** `omakit_core` uses Qt Core and Network and runs with no
-  window; `omakit_quick` holds what is drawn. An app links `omakit_quick` only into
+- **Two static targets.** `shelfkit_core` uses Qt Core and Network and runs with no
+  window; `shelfkit_quick` holds what is drawn. An app links `shelfkit_quick` only into
   its window, and neither into code that must stay free of Qt.
 - **A git submodule pinned to a commit, compiled into the app.** No package of its
   own, no version numbers. `main` may break an app; the app that moves its pin fixes
