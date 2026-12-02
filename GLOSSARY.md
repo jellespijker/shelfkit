@@ -15,6 +15,12 @@ A connection between two **nodes**, with a **kind**. An app calls it by its own 
 on screen (a relation, a link).
 _Avoid_: Relation, link, connection, arc
 
+**Ring**:
+The **nodes** a graph view stands around the others, outside them: what the nodes
+shown connect to beyond what is shown. They are held in place by their **edges**,
+and the nodes inside never feel them.
+_Avoid_: Halo, outer nodes, satellites
+
 **Kind**:
 The app's own name for what sort of **node** or **edge** one is. The kit compares
 kinds and never reads meaning into them.

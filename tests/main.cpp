@@ -14,16 +14,14 @@ using Application = QCoreApplication;
 
 namespace shelfkit::tests {
 
-std::vector<Suite> &suites()
-{
+std::vector<Suite> &suites() {
     static std::vector<Suite> all;
     return all;
 }
 
 } // namespace shelfkit::tests
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const Application app(argc, argv);
     const auto &suites = shelfkit::tests::suites();
     if (suites.empty()) {

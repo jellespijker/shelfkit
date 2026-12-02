@@ -12,8 +12,9 @@ to a commit and compiles it into its own binary. Why, and what never goes in her
 | `shelfkit_core` | what runs with no window | Qt Core, Qt Network |
 | `shelfkit_quick` | what is drawn | `shelfkit_core`, Qt Quick |
 
-Nothing is in it yet but a stand-in per target, so the tests and the checks run.
-First to come: the graph view (a force-directed layout and its canvas); then a
+In it so far: the graph's layout (`shelfkit::GraphLayout`, in `shelfkit_core`), a
+force-directed simulation that settles to the same picture for the same graph.
+Next: its canvas, in `shelfkit_quick`, which until then holds a stand-in; then a
 provider of language models with a main and a quick tier.
 
 ## In an app
@@ -25,7 +26,7 @@ target_link_libraries(app_core PUBLIC shelfkit_core)       # below the window
 target_link_libraries(app_window PRIVATE shelfkit_quick)   # the window only
 ```
 
-Headers are included from the kit's `src`: `#include "shelfkit/core/kit.h"`. Added
+Headers are included from the kit's `src`: `#include "shelfkit/core/graphlayout.h"`. Added
 this way the kit builds no tests, and a warning in it does not fail the app's build.
 
 ## Building it alone

@@ -8,8 +8,7 @@
 namespace shelfkit {
 
 // An item that draws nothing and carries the kit's name.
-class KitItem : public QQuickItem
-{
+class KitItem : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QString kitName READ kitName CONSTANT)
 

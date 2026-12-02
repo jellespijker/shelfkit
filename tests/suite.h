@@ -16,13 +16,11 @@ using Suite = std::function<std::unique_ptr<QObject>()>;
 
 std::vector<Suite> &suites();
 
-struct Registered
-{
+struct Registered {
     explicit Registered(Suite suite) { suites().push_back(std::move(suite)); }
 };
 
 } // namespace shelfkit::tests
 
-#define SHELFKIT_TEST(Class) \
-    static const shelfkit::tests::Registered registered##Class{ \
-        [] -> std::unique_ptr<QObject> { return std::make_unique<Class>(); }};
+#define SHELFKIT_TEST(Class)                                                                                                               \
+    static const shelfkit::tests::Registered registered##Class{[] -> std::unique_ptr<QObject> { return std::make_unique<Class>(); }};

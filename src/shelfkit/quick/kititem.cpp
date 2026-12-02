@@ -1,12 +1,7 @@
 #include "shelfkit/quick/kititem.h"
 
-#include "shelfkit/core/kit.h"
-
 namespace shelfkit {
 
-QString KitItem::kitName() const
-{
-    return shelfkit::kitName();
-}
+QString KitItem::kitName() const { return QStringLiteral("shelfkit"); }
 
 } // namespace shelfkit

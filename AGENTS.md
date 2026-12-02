@@ -17,6 +17,11 @@ code uses.
 The repository is public. Omabook may be named; a second app that uses the kit is
 not published: call it "a second app", and never name it or anything of it.
 
+## Style
+
+`.clang-format` is Omabook's, so code moved between an app and the kit keeps its
+shape: `clang-format -i` the files you change.
+
 ## Building
 
 `bin/build`, or pass `-j"$(bin/jobs)"` to `cmake --build`. Never a bare `-j` or
