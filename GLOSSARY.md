@@ -36,3 +36,18 @@ _Avoid_: Edge label (an **edge** is a connection), border text
 The app's own name for what sort of **node** or **edge** one is. The kit compares
 kinds and never reads meaning into them.
 _Avoid_: Type, class, category
+
+**Provider**:
+Where a language model an app asks runs: a program, an API, a server. The app asks
+it a system text and a prompt, and it answers in words or with a **failure**.
+_Avoid_: Backend, client, LLM
+
+**Tier**:
+What kind of work a request is, which decides its model. Main is for what a person
+reads; quick is for reading and parsing into structure, done by a smaller model.
+_Avoid_: Level, size
+
+**Failure**:
+Why something couldn't be done, as a code and the words that fill it in, never as a
+sentence. Each app words it where it shows it.
+_Avoid_: Error message, reason string

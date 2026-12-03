@@ -12,7 +12,7 @@ to a commit and compiles it into its own binary. Why, and what never goes in her
 | `shelfkit_core` | what runs with no window | Qt Core, Qt Network |
 | `shelfkit_quick` | what is drawn | `shelfkit_core`, Qt Quick |
 
-In it so far, the graph view:
+The graph view:
 
 - `shelfkit::GraphLayout` (core): a force-directed simulation that settles to the
   same picture for the same graph. Nodes the caller places and fixes stay put; with
@@ -28,7 +28,22 @@ In it so far, the graph view:
   zooms and finds the node under a point. With `sideBySide`, two edges between the
   same nodes are drawn apart. The app registers it with QML itself.
 
-Next: a provider of language models with a main and a quick tier.
+A provider of language models, all of it in the core:
+
+- `shelfkit::AiProvider`: a system text and a prompt in, words out, one request at a
+  time. Each request is of a **tier**: main, for what a person reads, or quick, for
+  reading into structure, each with its own model. Subclasses run a program that
+  reads the prompt on standard input (`CommandProvider`, which runs Claude Code and
+  Codex with their tools off), the Anthropic API, or any server that speaks the
+  OpenAI chat API. It logs and caches nothing asked or answered, and says whether
+  what is asked stays on this computer (`local()`); whether it may leave is the
+  app's rule, asked before it calls the kit.
+- `shelfkit::Ai::provider` (`aichoice.h`): the provider an app's settings name, or
+  Omarchy's default agent, set up to run.
+- `shelfkit::AiEstimate`: the requests, tokens and cost of a batch, before any is
+  sent.
+- `shelfkit::Failure`: why it didn't answer, as a code and its arguments (Omabook's
+  ADR 0005). The kit words nothing: each app keeps its own table of sentences.
 
 ## In an app
 
