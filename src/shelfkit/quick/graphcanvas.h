@@ -23,11 +23,13 @@ namespace GraphPaint {
 [[nodiscard]] QColor inkOn(const QColor &fill, const QColor &dark, const QColor &light);
 // A node: a disc with the drawing of its kind in it (on a 24 by 24 grid)
 // when it is large enough to be told; an empty drawing leaves it out.
-void disc(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &fill, const QColor &ink);
+// A mark, when there is one, is written there instead of the drawing, in the ink.
+void disc(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &fill, const QColor &ink,
+          const QString &mark = {});
 // A node drawn outlined: a ring of its color around the background, and the
 // drawing of its kind in that color.
 void outline(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &color,
-             const QColor &background);
+             const QColor &background, const QString &mark = {});
 } // namespace GraphPaint
 
 // A graph as a picture: nodes as discs, edges as lines, drawn
@@ -56,6 +58,10 @@ class GraphCanvas : public QQuickPaintedItem {
     // Whether two edges between the same nodes are drawn side by side, not
     // one over the other. Off, as it always was, until an owner asks.
     Q_PROPERTY(bool sideBySide READ sideBySide WRITE setSideBySide NOTIFY lookChanged)
+    // Whether a selection steps back the nodes and edges not beside it. On,
+    // as it always was; an owner that steps nodes back itself (Node::faint)
+    // turns it off, and the selection is then only ringed and its edges lit.
+    Q_PROPERTY(bool stepBack READ stepBack WRITE setStepBack NOTIFY lookChanged)
 
 public:
     explicit GraphCanvas(QQuickItem *parent = nullptr);
@@ -75,6 +81,8 @@ public:
     void setHovered(qint64 node);
     bool sideBySide() const noexcept { return m_sideBySide; }
     void setSideBySide(bool apart);
+    bool stepBack() const noexcept { return m_stepBack; }
+    void setStepBack(bool step);
     // What the last frame took to paint, in milliseconds of the painting thread's work (ThreadClock).
     Q_INVOKABLE double paintTime() const { return m_paintTime; }
 
@@ -92,6 +100,9 @@ public:
     Q_INVOKABLE qint64 nodeAt(double x, double y, double reach = 4) const;
     // Where a node is in the item.
     Q_INVOKABLE QPointF pointOf(qint64 node) const;
+    // How large a node is drawn, as the radius of its disc in the item's
+    // pixels at this zoom; 0 for a node not drawn.
+    Q_INVOKABLE double radiusOf(qint64 node) const;
     Q_INVOKABLE void panBy(double dx, double dy);
     // Zooms about a point of the item; about its middle when none is given.
     Q_INVOKABLE void zoomBy(double factor, double x = -1, double y = -1);
@@ -103,6 +114,11 @@ public:
 signals:
     void drawingChanged();
     void lookChanged();
+    // Where things are on screen changed: a pan, a zoom, the item's size, or
+    // the drawing's nodes moving or changing. Said once the canvas has caught
+    // up with them, at once for a pan or a zoom and on the next turn of the
+    // event loop for the rest (several of them then said once), so that
+    // whatever asks pointOf() or radiusOf() then is told what is drawn.
     void viewChanged();
     void hoveredChanged();
 
@@ -124,7 +140,9 @@ private:
     void paintNames(QPainter *painter, Frame &frame);
     void paintRelations(QPainter *painter, Frame &frame) const;
     QPointF toScreen(const QPointF &world) const;
-    double radiusOf(int row) const;
+    double radiusAt(int row) const;
+    // viewChanged(), on the next turn of the event loop, once.
+    void viewMoved();
     void measure();
     void follow();
     void moveTo(const QPointF &centre, double zoom, bool glide);
@@ -145,6 +163,8 @@ private:
     QList<Name> m_names, m_captions, m_relations;
     double m_paintTime = 0;
     bool m_sideBySide = false;
+    bool m_stepBack = true;
+    bool m_viewMoved = false;
     QHash<qint64, QRectF> m_namesWritten;
     QList<QRectF> m_labelsWritten;
 };

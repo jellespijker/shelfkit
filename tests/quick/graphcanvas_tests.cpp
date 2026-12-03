@@ -484,9 +484,9 @@ private slots:
         sketch.show(threeInARow(true), chain);
         GraphCanvas canvas;
         look(canvas, sketch);
-        sketch.put({}, {{.side = Qt::RightEdge, .name = "Further", .caption = "8 more"},
-                        {.side = Qt::TopEdge, .name = "Up", .caption = {}},
-                        {.side = Qt::TopEdge, .name = "Also up", .caption = {}}});
+        sketch.put({}, {{.side = Qt::RightEdge, .name = "Further", .caption = "8 more", .faint = false, .angle = {}},
+                        {.side = Qt::TopEdge, .name = "Up", .caption = {}, .faint = false, .angle = {}},
+                        {.side = Qt::TopEdge, .name = "Also up", .caption = {}, .faint = false, .angle = {}}});
         frameOf(canvas);
         const QList<QRectF> first = canvas.labelsWritten();
         QCOMPARE(first.size(), 3);
@@ -516,7 +516,7 @@ private slots:
         canvas.panBy(0, -(canvas.pointOf(1).y() - 6));
         frameOf(canvas);
         QVERIFY(canvas.namesWritten().contains(1));
-        sketch.put({}, {{.side = Qt::TopEdge, .name = "Above", .caption = "3 more"}});
+        sketch.put({}, {{.side = Qt::TopEdge, .name = "Above", .caption = "3 more", .faint = false, .angle = {}}});
         frameOf(canvas);
         QVERIFY(!canvas.namesWritten().contains(1));
         // Nor even when it is selected: the owner's words come first.
@@ -539,10 +539,10 @@ private slots:
         sketch.show(nodes, {});
         sketch.put({{.centre = QPointF(0, 0), .radius = 60, .label = "Near", .color = {}},
                     {.centre = QPointF(0, 0), .radius = 120, .label = "Further", .color = {}}},
-                   {{.side = Qt::TopEdge, .name = "North", .caption = "4 more"},
-                    {.side = Qt::BottomEdge, .name = "South", .caption = {}},
-                    {.side = Qt::LeftEdge, .name = "West", .caption = "1 more"},
-                    {.side = Qt::RightEdge, .name = "East", .caption = {}}});
+                   {{.side = Qt::TopEdge, .name = "North", .caption = "4 more", .faint = false, .angle = {}},
+                    {.side = Qt::BottomEdge, .name = "South", .caption = {}, .faint = false, .angle = {}},
+                    {.side = Qt::LeftEdge, .name = "West", .caption = "1 more", .faint = false, .angle = {}},
+                    {.side = Qt::RightEdge, .name = "East", .caption = {}, .faint = false, .angle = {}}});
         GraphCanvas canvas;
         look(canvas, sketch);
         for (const qint64 selected : {0, 20}) {
@@ -559,6 +559,157 @@ private slots:
                     QVERIFY(!names.at(a).intersects(label));
             }
         }
+    }
+
+    // --- What a graph pane draws over the canvas no more (#6) ---
+
+    void withoutSteppingBackASelectionDimsNothing() {
+        // Edges with no kind, so that nothing is written on them (#5).
+        const QList<GraphDrawing::Edge> unsaid{edgeOf(0, 1, {}), edgeOf(1, 2, {}, true)};
+        Sketch sketch;
+        sketch.show(threeInARow(true), unsaid);
+        GraphCanvas canvas;
+        look(canvas, sketch);
+        QVERIFY(canvas.stepBack());
+        const QImage none = frameOf(canvas);
+        const QPoint far = canvas.pointOf(3).toPoint();
+        // Selected, the first steps the third back: it is not beside it.
+        sketch.select(1);
+        const QImage stepped = frameOf(canvas);
+        QVERIFY(stepped.pixelColor(far).green() < none.pixelColor(far).green());
+        canvas.setStepBack(false);
+        const QImage kept = frameOf(canvas);
+        QCOMPARE(kept.pixelColor(far), none.pixelColor(far));
+        // The edge away from the selection is as quiet as with nothing
+        // selected: sampled short of its middle, where the canvas puts a plate
+        // for what an edge is when nothing is selected.
+        const int y = canvas.pointOf(2).toPoint().y();
+        const int from = canvas.pointOf(2).toPoint().x() + 20;
+        const int to = int((canvas.pointOf(2).x() + canvas.pointOf(3).x()) / 2) - 20;
+        QCOMPARE(alongEdge(kept, y, from, to), alongEdge(none, y, from, to));
+        // The selection is still ringed in the accent.
+        const QPoint ring = canvas.pointOf(1).toPoint() + QPoint(0, -int(canvas.radiusOf(1)) - 4);
+        QVERIFY(kept.pixelColor(ring).red() > 128 && kept.pixelColor(ring).green() > 128 && kept.pixelColor(ring).blue() < 80);
+        // A faint node is still stepped back: that is its owner's word.
+        QList<GraphDrawing::Node> nodes = threeInARow(true);
+        nodes[2].faint = true;
+        sketch.show(nodes, unsaid);
+        sketch.select(1);
+        QVERIFY(frameOf(canvas).pixelColor(far).green() < none.pixelColor(far).green());
+    }
+
+    void aNodesRadiusIsWhereItIsFound() {
+        QList<GraphDrawing::Node> nodes = threeInARow(true);
+        nodes[1].scale = 2;
+        Sketch sketch;
+        sketch.show(nodes, chain);
+        GraphCanvas canvas;
+        look(canvas, sketch);
+        canvas.zoomBy(1.5, 300, 200);
+        for (const qint64 id : {1, 2, 3}) {
+            const double radius = canvas.radiusOf(id);
+            const QPointF at = canvas.pointOf(id);
+            QVERIFY(radius > 3);
+            QCOMPARE(canvas.nodeAt(at.x() + radius - 0.5, at.y(), 0), id);
+            QCOMPARE(canvas.nodeAt(at.x() + radius + 0.5, at.y(), 0), 0);
+        }
+        QCOMPARE(canvas.radiusOf(9), 0.0);
+    }
+
+    void aMarkIsWrittenInsideTheDisc() {
+        QList<GraphDrawing::Node> nodes = threeInARow(true);
+        nodes[0].scale = 3;
+        nodes[1].scale = 3;
+        nodes[1].mark = "8A";
+        Sketch sketch;
+        sketch.show(nodes, {});
+        GraphCanvas canvas;
+        look(canvas, sketch);
+        const QImage frame = frameOf(canvas);
+        // Inside the disc, pixels not of its fill: the mark, in the ink that
+        // reads on blue (white here). A disc with none is its fill throughout.
+        const auto inked = [&frame, &canvas](qint64 id) {
+            const QPointF at = canvas.pointOf(id);
+            const double inside = canvas.radiusOf(id) * 0.6;
+            int count = 0;
+            for (int y = int(at.y() - inside); y <= int(at.y() + inside); ++y)
+                for (int x = int(at.x() - inside); x <= int(at.x() + inside); ++x)
+                    if (frame.pixelColor(x, y).red() > 128)
+                        ++count;
+            return count;
+        };
+        QCOMPARE(inked(1), 0);
+        QVERIFY2(inked(2) > 10, qPrintable(QString::number(inked(2))));
+    }
+
+    void aRimLabelMayBeFaintOrAtAnAngle() {
+        Sketch sketch;
+        sketch.show(threeInARow(true), chain);
+        GraphCanvas canvas;
+        look(canvas, sketch);
+        const auto brightest = [&canvas](const QImage &frame) {
+            const QRect box = canvas.labelsWritten().first().toAlignedRect() & frame.rect();
+            int most = 0;
+            for (int y = box.top(); y <= box.bottom(); ++y)
+                for (int x = box.left(); x <= box.right(); ++x)
+                    most = std::max(most, frame.pixelColor(x, y).red());
+            return most;
+        };
+        sketch.put({}, {{.side = Qt::RightEdge, .name = "Further", .caption = {}, .faint = false, .angle = {}}});
+        const int full = brightest(frameOf(canvas));
+        sketch.put({}, {{.side = Qt::RightEdge, .name = "Further", .caption = {}, .faint = true, .angle = {}}});
+        const int pale = brightest(frameOf(canvas));
+        QVERIFY2(pale < full * 0.7, qPrintable(QString("%1 %2").arg(pale).arg(full)));
+
+        // By an angle, clockwise from the top: up and to the right is the
+        // top right corner, down is the bottom's middle; the side is not asked.
+        sketch.put({}, {{.side = Qt::LeftEdge, .name = "Up right", .caption = {}, .faint = false, .angle = 45.0},
+                        {.side = Qt::LeftEdge, .name = "Down", .caption = "2 more", .faint = false, .angle = 180.0}});
+        frameOf(canvas);
+        const QList<QRectF> boxes = canvas.labelsWritten();
+        QCOMPARE(boxes.size(), 2);
+        const QRectF view(0, 0, 600, 400);
+        QVERIFY(view.contains(boxes.at(0)) && view.contains(boxes.at(1)));
+        QVERIFY(boxes.at(0).center().x() > 400 && boxes.at(0).top() < 12);
+        QVERIFY(std::abs(boxes.at(1).center().x() - 300) < 1 && boxes.at(1).bottom() > 388);
+        canvas.panBy(40, 30);
+        frameOf(canvas);
+        QCOMPARE(canvas.labelsWritten(), boxes);
+    }
+
+    void theViewSaysOnceWhenWhatIsOnScreenMoved() {
+        Sketch sketch;
+        sketch.show(threeInARow(true), chain);
+        GraphCanvas canvas;
+        look(canvas, sketch);
+        canvas.panBy(10, 0); // no longer following the whole graph
+        QSignalSpy view(&canvas, &GraphCanvas::viewChanged);
+        // When it is said, what is on screen is whole: every node is found where it is drawn.
+        bool whole = true;
+        connect(&canvas, &GraphCanvas::viewChanged, this, [&] {
+            for (const qint64 id : {1, 2, 3})
+                whole = whole && canvas.nodeAt(canvas.pointOf(id).x(), canvas.pointOf(id).y(), 0) == id;
+        });
+        // The drawing moving, three times in a row: said after, once.
+        emit sketch.moved();
+        emit sketch.moved();
+        emit sketch.changed();
+        QCOMPARE(view.count(), 0);
+        QTRY_COMPARE(view.count(), 1);
+        QTest::qWait(20);
+        QCOMPARE(view.count(), 1);
+        // A new graph laid out while the view is its owner's.
+        QList<GraphDrawing::Node> nodes = threeInARow(true);
+        nodes[2].at = QPointF(150, 40);
+        sketch.show(nodes, chain);
+        QTRY_COMPARE(view.count(), 2);
+        // The canvas resized.
+        canvas.setSize(QSizeF(500, 300));
+        QTRY_COMPARE(view.count(), 3);
+        // Panning says so at once, as it always has.
+        canvas.panBy(5, 5);
+        QCOMPARE(view.count(), 4);
+        QVERIFY(whole);
     }
 
     // --- The keyboard ---

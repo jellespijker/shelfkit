@@ -52,6 +52,9 @@ public:
         bool faint = false;
         // How much larger than its edges make it it is drawn (a centre, say); 0.25 to 4.
         double scale = 1;
+        // A few characters written inside the disc, in the ink that reads on
+        // its color, in place of its kind's drawing; empty for none.
+        QString mark;
     };
     // How an edge's line is drawn. By default solid, or dashed for an edge
     // that joins two parts or reaches an outer node.
@@ -88,6 +91,12 @@ public:
         QString name;
         // A second, smaller line under it ("8 more"); empty for none.
         QString caption;
+        // Paler, as what is further off.
+        bool faint = false;
+        // Where it is instead of a side: in degrees clockwise from the top
+        // of the view (90 is the right), as far out from the middle that way
+        // as it fits. Labels at angles don't share a side.
+        std::optional<double> angle;
     };
 
     explicit GraphDrawing(QObject *parent = nullptr);

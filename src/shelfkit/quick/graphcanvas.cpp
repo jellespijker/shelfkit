@@ -95,12 +95,33 @@ QColor inkOn(const QColor &fill, const QColor &dark, const QColor &light) {
     return std::abs(luminance(fill) - luminance(dark)) > std::abs(luminance(fill) - luminance(light)) ? dark : light;
 }
 
-void disc(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &fill, const QColor &ink) {
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(fill);
-    painter->drawEllipse(middle, radius, radius);
-    // Below this the drawing is a smudge; the color alone says the kind.
-    if (glyph.isEmpty() || radius < 6.5)
+namespace {
+
+// What goes inside a disc: the mark, as large as fits across it, or else the
+// drawing of its kind. Below a size either is a smudge, and the color alone
+// says the kind.
+void inside(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &ink, const QString &mark) {
+    if (radius < 6.5)
+        return;
+    if (!mark.isEmpty()) {
+        QFont font = QGuiApplication::font();
+        font.setWeight(QFont::DemiBold);
+        double pixels = radius * 0.9;
+        font.setPixelSize(std::max(1, int(pixels)));
+        const double wide = QFontMetricsF(font).horizontalAdvance(mark);
+        if (wide > radius * 1.5)
+            pixels *= radius * 1.5 / wide;
+        if (pixels < 6)
+            return;
+        font.setPixelSize(int(pixels));
+        painter->save();
+        painter->setFont(font);
+        painter->setPen(ink);
+        painter->drawText(QRectF(middle.x() - radius, middle.y() - radius, radius * 2, radius * 2), Qt::AlignCenter, mark);
+        painter->restore();
+        return;
+    }
+    if (glyph.isEmpty())
         return;
     const double scale = radius * 1.24 / 24;
     painter->save();
@@ -113,23 +134,23 @@ void disc(QPainter *painter, const QPointF &middle, double radius, const QPainte
     painter->restore();
 }
 
+} // namespace
+
+void disc(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &fill, const QColor &ink,
+          const QString &mark) {
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(fill);
+    painter->drawEllipse(middle, radius, radius);
+    inside(painter, middle, radius, glyph, ink, mark);
+}
+
 void outline(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &color,
-             const QColor &background) {
+             const QColor &background, const QString &mark) {
     const double stroke = std::max(1.5, radius * 0.18);
     painter->setPen(QPen(color, stroke));
     painter->setBrush(background);
     painter->drawEllipse(middle, radius - stroke / 2, radius - stroke / 2);
-    if (glyph.isEmpty() || radius < 6.5)
-        return;
-    const double scale = radius * 1.24 / 24;
-    painter->save();
-    painter->translate(middle);
-    painter->scale(scale, scale);
-    painter->translate(-12, -12);
-    painter->setBrush(Qt::NoBrush);
-    painter->setPen(QPen(color, std::max(1.9, 1.25 / scale), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter->drawPath(glyph);
-    painter->restore();
+    inside(painter, middle, radius, glyph, color, mark);
 }
 
 } // namespace GraphPaint
@@ -163,10 +184,12 @@ void GraphCanvas::setDrawing(GraphDrawing *drawing) {
         connect(m_drawing, &GraphDrawing::changed, this, [this] {
             measure();
             update();
+            viewMoved();
         });
         connect(m_drawing, &GraphDrawing::moved, this, [this] {
             follow();
             update();
+            viewMoved();
         });
         connect(m_drawing, &GraphDrawing::selectedChanged, this, [this] { update(); });
         connect(m_drawing, &GraphDrawing::reframed, this, [this] { fit(m_zoom != 1 || !m_centre.isNull()); });
@@ -224,10 +247,33 @@ void GraphCanvas::setSideBySide(bool apart) {
     update();
 }
 
+void GraphCanvas::setStepBack(bool step) {
+    if (step == m_stepBack)
+        return;
+    m_stepBack = step;
+    emit lookChanged();
+    update();
+}
+
 void GraphCanvas::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) {
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
-    if (newGeometry.size() != oldGeometry.size())
+    if (newGeometry.size() != oldGeometry.size()) {
         follow();
+        viewMoved();
+    }
+}
+
+void GraphCanvas::viewMoved() {
+    if (m_viewMoved)
+        return;
+    m_viewMoved = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            m_viewMoved = false;
+            emit viewChanged();
+        },
+        Qt::QueuedConnection);
 }
 
 QPointF GraphCanvas::toScreen(const QPointF &world) const { return (world - m_centre) * m_zoom + QPointF(width() / 2, height() / 2); }
@@ -235,7 +281,7 @@ QPointF GraphCanvas::toScreen(const QPointF &world) const { return (world - m_ce
 // A node is as large as it is connected, so the hubs of a graph are the
 // first thing seen; on screen it never shrinks to nothing nor grows past
 // a button.
-double GraphCanvas::radiusOf(int row) const {
+double GraphCanvas::radiusAt(int row) const {
     const GraphDrawing::Node &node = m_drawing->nodes().at(row);
     const double world = 7 + 2.4 * std::sqrt(static_cast<double>(node.degree));
     // An outer node is smaller: it is around the picture, not of it. One
@@ -353,12 +399,17 @@ qint64 GraphCanvas::nodeAt(double x, double y, double reach) const {
     for (int row = 0; row < m_drawing->nodes().size(); ++row) {
         const QPointF at = toScreen(m_drawing->positions().at(row));
         const double distance = std::hypot(at.x() - x, at.y() - y);
-        if (distance <= radiusOf(row) + reach && (found == 0 || distance < nearest)) {
+        if (distance <= radiusAt(row) + reach && (found == 0 || distance < nearest)) {
             found = m_drawing->nodes().at(row).id;
             nearest = distance;
         }
     }
     return found;
+}
+
+double GraphCanvas::radiusOf(qint64 node) const {
+    const int row = m_drawing ? m_drawing->rowOf(node) : -1;
+    return row < 0 || row >= m_drawing->positions().size() ? 0 : radiusAt(row);
 }
 
 QPointF GraphCanvas::pointOf(qint64 node) const {
@@ -371,7 +422,9 @@ struct GraphCanvas::Frame {
     int selected = -1, hovered = -1, centre = -1;
     QList<QPointF> at;
     QList<double> radius;
-    QList<bool> inView, lit;
+    // Near: the selected node and those beside it. Lit: drawn full, which is
+    // every node when nothing is selected or the canvas steps nothing back.
+    QList<bool> inView, near, lit;
     // Each edge on screen, set apart from the others between the same two nodes.
     QList<QLineF> lines;
     // What is taken by a node or a word, and by a word alone (paintNames).
@@ -398,20 +451,21 @@ void GraphCanvas::paint(QPainter *painter) {
                 .at = QList<QPointF>(count),
                 .radius = QList<double>(count),
                 .inView = QList<bool>(count),
-                .lit = QList<bool>(count, m_drawing->rowOf(m_drawing->selected()) < 0),
+                .near = QList<bool>(count, false),
+                .lit = QList<bool>(count, m_drawing->rowOf(m_drawing->selected()) < 0 || !m_stepBack),
                 .lines = {},
                 .taken = Taken(width(), height()),
                 .names = Taken(width(), height()),
                 .nodes = 0};
     for (int row = 0; row < count; ++row) {
         frame.at[row] = toScreen(places.at(row));
-        frame.radius[row] = radiusOf(row);
+        frame.radius[row] = radiusAt(row);
         frame.inView[row] = frame.view.adjusted(-40, -40, 40, 40).contains(frame.at.at(row));
     }
     if (frame.selected >= 0) {
-        frame.lit[frame.selected] = true;
+        frame.near[frame.selected] = frame.lit[frame.selected] = true;
         for (const int row : m_drawing->beside(frame.selected))
-            frame.lit[row] = true;
+            frame.near[row] = frame.lit[row] = true;
     }
     edgeLines(frame);
     paintGuides(painter, frame);
@@ -513,7 +567,8 @@ void GraphCanvas::paintEdges(QPainter *painter, const Frame &frame) const {
         const bool bright = selected >= 0 && (edge.from == selected || edge.to == selected) && !edge.faint;
         const bool bridge = edge.across || shown.at(edge.from).outer || shown.at(edge.to).outer;
         const QColor base = !edge.color.isEmpty() ? colorOf(edge.color) : bridge ? m_accent : m_foreground;
-        double alpha = bright ? (bridge ? 1.0 : 0.78) : bridge ? (selected < 0 ? 0.6 : 0.22) : (selected < 0 ? 0.24 : 0.09);
+        const bool quiet = selected < 0 || !m_stepBack;
+        double alpha = bright ? (bridge ? 1.0 : 0.78) : bridge ? (quiet ? 0.6 : 0.22) : (quiet ? 0.24 : 0.09);
         if (edge.faint)
             alpha *= 0.4;
         const double usual = bright ? 1.6 : bridge ? 1.2 : 1;
@@ -562,12 +617,15 @@ void GraphCanvas::paintNodes(QPainter *painter, const Frame &frame) const {
                 continue;
             const QColor own = node.outer ? mixed(colorOf(node.color), m_background, 0.45) : colorOf(node.color);
             const QColor fill = pass ? own : mixed(own, m_background, 0.72);
-            const QPainterPath &glyph = !crowded || (selected >= 0 && pass) ? m_drawing->glyph(node.kind) : none;
+            // Crowded, only those around the selection are told by what is inside them.
+            const bool told = !crowded || (selected >= 0 && pass);
+            const QPainterPath &glyph = told ? m_drawing->glyph(node.kind) : none;
+            const QString mark = told ? node.mark : QString();
             if (node.outlined)
-                GraphPaint::outline(painter, frame.at.at(row), frame.radius.at(row), glyph, fill, m_background);
+                GraphPaint::outline(painter, frame.at.at(row), frame.radius.at(row), glyph, fill, m_background, mark);
             else
                 GraphPaint::disc(painter, frame.at.at(row), frame.radius.at(row), glyph, fill,
-                                 pass ? GraphPaint::inkOn(fill, dark, light) : mixed(GraphPaint::inkOn(own, dark, light), fill, 0.6));
+                                 pass ? GraphPaint::inkOn(fill, dark, light) : mixed(GraphPaint::inkOn(own, dark, light), fill, 0.6), mark);
         }
     painter->setBrush(Qt::NoBrush);
     const auto ring = [&](int row, const QPen &pen, double out) {
@@ -650,18 +708,35 @@ void GraphCanvas::takeFixedText(QPainter *painter, Frame &frame) {
     }
 
     const QFontMetricsF names(fontOf(12)), captions(fontOf(10));
+    constexpr double margin = 6;
+    const auto sizeOf = [&names, &captions](const GraphDrawing::RimLabel &label) {
+        const QString name = shortened(label.name, 26), caption = shortened(label.caption, 30);
+        return QSizeF(std::max(names.horizontalAdvance(name), captions.horizontalAdvance(caption)) + 10, caption.isEmpty() ? 18 : 31);
+    };
+    const auto write = [&](const GraphDrawing::RimLabel &label, const QRectF &box) {
+        plate(box, 0.85);
+        m_labelsWritten << box;
+        const double ink = label.faint ? 0.4 : 0.85;
+        painter->setFont(fontOf(12));
+        painter->setPen(faint(m_foreground, ink));
+        painter->drawText(QRectF(box.left(), box.top(), box.width(), 18), Qt::AlignCenter, shortened(label.name, 26));
+        if (!label.caption.isEmpty()) {
+            painter->setFont(fontOf(10));
+            painter->setPen(faint(m_foreground, label.faint ? 0.25 : 0.55));
+            painter->drawText(QRectF(box.left(), box.top() + 16, box.width(), 13), Qt::AlignCenter, shortened(label.caption, 30));
+        }
+    };
     const QList<GraphDrawing::RimLabel> &rim = m_drawing->rimLabels();
     for (const Qt::Edge side : {Qt::TopEdge, Qt::BottomEdge, Qt::LeftEdge, Qt::RightEdge}) {
-        const auto onSide = rim | std::views::filter([side](const GraphDrawing::RimLabel &label) { return label.side == side; })
+        const auto onSide = rim
+                            | std::views::filter([side](const GraphDrawing::RimLabel &label) { return !label.angle && label.side == side; })
                             | std::ranges::to<QList<GraphDrawing::RimLabel>>();
         for (qsizetype k = 0; k < onSide.size(); ++k) {
             const GraphDrawing::RimLabel &label = onSide.at(k);
-            const QString name = shortened(label.name, 26), caption = shortened(label.caption, 30);
-            const double wide = std::max(names.horizontalAdvance(name), captions.horizontalAdvance(caption)) + 10;
-            const double tall = caption.isEmpty() ? 18 : 31;
+            const QSizeF size = sizeOf(label);
+            const double wide = size.width(), tall = size.height();
             // Spread along the side, a little in from it.
             const double share = (double(k) + 0.5) / double(onSide.size());
-            constexpr double margin = 6;
             QPointF corner;
             switch (side) {
             case Qt::TopEdge:
@@ -677,18 +752,23 @@ void GraphCanvas::takeFixedText(QPainter *painter, Frame &frame) {
                 corner = QPointF(width() - margin - wide, height() * share - tall / 2);
                 break;
             }
-            const QRectF box(corner, QSizeF(wide, tall));
-            plate(box, 0.85);
-            m_labelsWritten << box;
-            painter->setFont(fontOf(12));
-            painter->setPen(faint(m_foreground, 0.85));
-            painter->drawText(QRectF(box.left(), box.top(), box.width(), 18), Qt::AlignCenter, name);
-            if (!caption.isEmpty()) {
-                painter->setFont(fontOf(10));
-                painter->setPen(faint(m_foreground, 0.55));
-                painter->drawText(QRectF(box.left(), box.top() + 16, box.width(), 13), Qt::AlignCenter, caption);
-            }
+            write(label, QRectF(corner, size));
         }
+    }
+    // By an angle: from the middle of the view that way, as far as the
+    // label fits inside the margin.
+    for (const GraphDrawing::RimLabel &label : rim) {
+        if (!label.angle)
+            continue;
+        const QSizeF size = sizeOf(label);
+        const double turn = *label.angle * std::numbers::pi / 180;
+        const QPointF way(std::sin(turn), -std::cos(turn));
+        const double outX = std::max(0.0, width() / 2 - margin - size.width() / 2);
+        const double outY = std::max(0.0, height() / 2 - margin - size.height() / 2);
+        const double far = std::min(std::abs(way.x()) > 1e-9 ? outX / std::abs(way.x()) : outY / std::abs(way.y()),
+                                    std::abs(way.y()) > 1e-9 ? outY / std::abs(way.y()) : outX / std::abs(way.x()));
+        const QPointF middle = QPointF(width() / 2, height() / 2) + way * far;
+        write(label, QRectF(middle - QPointF(size.width() / 2, size.height() / 2), size));
     }
 }
 
@@ -698,12 +778,11 @@ void GraphCanvas::takeFixedText(QPainter *painter, Frame &frame) {
 void GraphCanvas::paintNames(QPainter *painter, Frame &frame) {
     const QList<GraphDrawing::Node> &shown = m_drawing->nodes();
     const int selected = frame.selected, hovered = frame.hovered;
-    const QList<bool> &lit = frame.lit;
+    const QList<bool> &lit = frame.lit, &near = frame.near;
     auto order = std::views::iota(0, int(shown.size())) | std::views::filter([&frame](int row) { return frame.inView.at(row); })
                  | std::ranges::to<QList<int>>();
     const auto weight = [&](int row) {
-        return (row == selected ? 4000000 : 0) + (row == hovered ? 2000000 : 0) + (selected >= 0 && lit.at(row) ? 1000000 : 0)
-               + shown.at(row).degree;
+        return (row == selected ? 4000000 : 0) + (row == hovered ? 2000000 : 0) + (near.at(row) ? 1000000 : 0) + shown.at(row).degree;
     };
     std::ranges::stable_sort(order, std::ranges::greater{}, weight);
     painter->setFont(fontOf(12));
@@ -713,9 +792,9 @@ void GraphCanvas::paintNames(QPainter *painter, Frame &frame) {
             break;
         // The selected node's neighbours are what a selection is for, so
         // they are named whatever is in the way, unless there are crowds of them.
-        const bool must = row == selected || row == hovered || (selected >= 0 && lit.at(row) && m_drawing->beside(selected).size() <= 14);
+        const bool must = row == selected || row == hovered || (near.at(row) && m_drawing->beside(selected).size() <= 14);
         // A speck has no room for a name, unless it is the one asked about.
-        if (!must && frame.radius.at(row) < 4.5 && !(selected >= 0 && lit.at(row)))
+        if (!must && frame.radius.at(row) < 4.5 && !near.at(row))
             continue;
         const bool captioned = !m_captions.at(row).text.isEmpty();
         const double wide = std::max(m_names.at(row).width, m_captions.at(row).width);

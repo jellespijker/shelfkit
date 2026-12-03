@@ -20,13 +20,16 @@ The graph view:
 - `shelfkit::GraphDrawing` (quick): a graph as the canvas draws it. An app subclasses
   it and says its graph in the glossary's terms: nodes with a kind, a name and a
   colour, edges with a kind. It lays itself out between frames, and says where the
-  keyboard goes from a node (`toward`). A node may be outlined, faint or larger; an
-  edge may have its own colour, width, line and be faint. **Guides** and **rim
-  labels** (GLOSSARY.md) are drawn besides, and names keep clear of them, or are left
+  keyboard goes from a node (`toward`). A node may be outlined, faint or larger, and
+  carry a short mark inside its disc; an edge may have its own colour, width, line and
+  be faint. **Guides** and **rim labels** (GLOSSARY.md) are drawn besides, a rim label
+  at a side or at an angle, and faint if asked; names keep clear of them, or are left
   out.
 - `shelfkit::GraphCanvas` (quick): the `QQuickPaintedItem` that draws a drawing, pans,
-  zooms and finds the node under a point. With `sideBySide`, two edges between the
-  same nodes are drawn apart. The app registers it with QML itself.
+  zooms, and finds the node under a point and how large it is drawn (`radiusOf`). With
+  `sideBySide`, two edges between the same nodes are drawn apart; with `stepBack`
+  off, a selection dims nothing. `viewChanged` says when anything on screen moved, once
+  the canvas has caught up. The app registers it with QML itself.
 
 A provider of language models, all of it in the core:
 
