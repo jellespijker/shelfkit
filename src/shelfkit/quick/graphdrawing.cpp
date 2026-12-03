@@ -70,6 +70,16 @@ void GraphDrawing::settleNow() {
     emit moved();
 }
 
+const QList<GraphDrawing::Guide> &GraphDrawing::guides() const {
+    static const QList<Guide> none;
+    return none;
+}
+
+const QList<GraphDrawing::RimLabel> &GraphDrawing::rimLabels() const {
+    static const QList<RimLabel> none;
+    return none;
+}
+
 qint64 GraphDrawing::toward(qint64 from, const QString &direction) const {
     const QList<Node> &all = nodes();
     if (all.isEmpty())

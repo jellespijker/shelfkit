@@ -46,13 +46,48 @@ public:
         // knows; and whether it then stays exactly there.
         std::optional<QPointF> at;
         bool fixed = false;
+        // Drawn as a ring in its color around the background, not a disc.
+        bool outlined = false;
+        // Stepped back, as the nodes away from a selection are, whatever is selected.
+        bool faint = false;
+        // How much larger than its edges make it it is drawn (a centre, say); 0.25 to 4.
+        double scale = 1;
     };
+    // How an edge's line is drawn. By default solid, or dashed for an edge
+    // that joins two parts or reaches an outer node.
+    enum class Line { Default, Solid, Dashed, DashDotted, Dotted };
     struct Edge {
         int from = 0, to = 0; // rows of nodes()
         // The owner's name for the edge, written on it.
         QString kind;
         // Joins two parts rather than belonging to one: drawn dashed, in the accent.
         bool across = false;
+        // Its color by its name in the palette, as a node's; empty for the
+        // ink (or the accent, when it joins two parts).
+        QString color;
+        // How wide it is drawn, in pixels; 0 for the usual.
+        double width = 0;
+        Line line = Line::Default;
+        // Stepped back: paler, and never lit by a selection.
+        bool faint = false;
+    };
+    // A circle the owner draws on the picture, with a label at its top: a
+    // distance from a centre, say. It goes with the nodes as the view pans
+    // and zooms; no node is it.
+    struct Guide {
+        QPointF centre;
+        double radius = 0; // in the layout's units, as positions are
+        QString label;
+        // By its name in the palette; empty for the ink.
+        QString color;
+    };
+    // Words at an edge of the view, which stay there as it pans and zooms:
+    // what lies beyond that side, say. Several on one side share it evenly.
+    struct RimLabel {
+        Qt::Edge side = Qt::TopEdge;
+        QString name;
+        // A second, smaller line under it ("8 more"); empty for none.
+        QString caption;
     };
 
     explicit GraphDrawing(QObject *parent = nullptr);
@@ -69,6 +104,10 @@ public:
     // The small drawing that tells a kind from the others of its colour, on
     // a 24 by 24 grid.
     [[nodiscard]] virtual const QPainterPath &glyph(const QString &kind) const = 0;
+    // What is drawn besides the nodes and the edges; none unless the owner
+    // has some. A change to them is said by changed(), as one to the nodes.
+    [[nodiscard]] virtual const QList<Guide> &guides() const;
+    [[nodiscard]] virtual const QList<RimLabel> &rimLabels() const;
 
     // Where each node is, by its row.
     [[nodiscard]] const QList<QPointF> &positions() const noexcept { return m_layout.positions(); }

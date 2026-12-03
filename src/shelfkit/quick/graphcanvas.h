@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QPainterPath>
 #include <QPointer>
 #include <QQuickPaintedItem>
@@ -23,6 +24,10 @@ namespace GraphPaint {
 // A node: a disc with the drawing of its kind in it (on a 24 by 24 grid)
 // when it is large enough to be told; an empty drawing leaves it out.
 void disc(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &fill, const QColor &ink);
+// A node drawn outlined: a ring of its color around the background, and the
+// drawing of its kind in that color.
+void outline(QPainter *painter, const QPointF &middle, double radius, const QPainterPath &glyph, const QColor &color,
+             const QColor &background);
 } // namespace GraphPaint
 
 // A graph as a picture: nodes as discs, edges as lines, drawn
@@ -48,6 +53,9 @@ class GraphCanvas : public QQuickPaintedItem {
     Q_PROPERTY(double zoom READ zoom NOTIFY viewChanged)
     // The node under the pointer, or 0.
     Q_PROPERTY(qint64 hovered READ hovered WRITE setHovered NOTIFY hoveredChanged)
+    // Whether two edges between the same nodes are drawn side by side, not
+    // one over the other. Off, as it always was, until an owner asks.
+    Q_PROPERTY(bool sideBySide READ sideBySide WRITE setSideBySide NOTIFY lookChanged)
 
 public:
     explicit GraphCanvas(QQuickItem *parent = nullptr);
@@ -65,6 +73,8 @@ public:
     double zoom() const noexcept { return m_zoom; }
     qint64 hovered() const noexcept { return m_hovered; }
     void setHovered(qint64 node);
+    bool sideBySide() const noexcept { return m_sideBySide; }
+    void setSideBySide(bool apart);
     // What the last frame took to paint, in milliseconds of the painting thread's work (ThreadClock).
     Q_INVOKABLE double paintTime() const { return m_paintTime; }
 
@@ -72,6 +82,11 @@ public:
     [[nodiscard]] QColor colorOf(const QString &name) const;
 
     void paint(QPainter *painter) override;
+    // Where the last frame wrote each node's name, by its id, and the owner's
+    // own labels (the guides' and the rim's): what was named, and what was
+    // left out for want of room.
+    [[nodiscard]] const QHash<qint64, QRectF> &namesWritten() const noexcept { return m_namesWritten; }
+    [[nodiscard]] const QList<QRectF> &labelsWritten() const noexcept { return m_labelsWritten; }
 
     // The node at a point of the item, or 0; `reach` widens the nodes for a finger.
     Q_INVOKABLE qint64 nodeAt(double x, double y, double reach = 4) const;
@@ -99,6 +114,15 @@ private:
         QString text;
         double width = 0;
     };
+    // What one frame works out once and its parts share (graphcanvas.cpp).
+    struct Frame;
+    void edgeLines(Frame &frame) const;
+    void paintGuides(QPainter *painter, const Frame &frame) const;
+    void paintEdges(QPainter *painter, const Frame &frame) const;
+    void paintNodes(QPainter *painter, const Frame &frame) const;
+    void takeFixedText(QPainter *painter, Frame &frame);
+    void paintNames(QPainter *painter, Frame &frame);
+    void paintRelations(QPainter *painter, Frame &frame) const;
     QPointF toScreen(const QPointF &world) const;
     double radiusOf(int row) const;
     void measure();
@@ -120,6 +144,9 @@ private:
     // What is written: each node's name and caption, each edge's kind.
     QList<Name> m_names, m_captions, m_relations;
     double m_paintTime = 0;
+    bool m_sideBySide = false;
+    QHash<qint64, QRectF> m_namesWritten;
+    QList<QRectF> m_labelsWritten;
 };
 
 } // namespace shelfkit

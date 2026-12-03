@@ -21,6 +21,17 @@ shown connect to beyond what is shown. They are held in place by their **edges**
 and the nodes inside never feel them. In `GraphDrawing` such a node is `outer`.
 _Avoid_: Halo, satellites
 
+**Guide**:
+A circle an app draws on a graph view, with a label: a distance from a centre, say.
+It pans and zooms with the **nodes**, and is none of them. Not a **ring**, which is
+nodes.
+_Avoid_: Orbit, band, circle
+
+**Rim label**:
+Words an app puts at one side of a graph view, which stay there as the view pans and
+zooms: what lies beyond that side ("8 more").
+_Avoid_: Edge label (an **edge** is a connection), border text
+
 **Kind**:
 The app's own name for what sort of **node** or **edge** one is. The kit compares
 kinds and never reads meaning into them.
