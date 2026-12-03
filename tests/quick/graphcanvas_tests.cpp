@@ -128,7 +128,9 @@ void twoAndEdges(GraphDrawing *sketch, const QList<GraphDrawing::Edge> &edges) {
 }
 
 // Where the edges between the two are sampled: between the left one's disc
-// and the middle, where the canvas writes what an edge is.
+// and the middle, where the canvas writes what an edge is. The edges these
+// tests sample have no kind, so that nothing is written there at all: how
+// wide a word is depends on the fonts, which CI's are not a desktop's (#5).
 constexpr int across = 220;
 
 // Down the view at `across`, over the edges between the two: the runs
@@ -322,7 +324,7 @@ private slots:
 
     void anEdgeTakesItsOwnColorAndWidth() {
         Sketch sketch;
-        GraphDrawing::Edge edge = edgeOf(0, 1, "plays");
+        GraphDrawing::Edge edge = edgeOf(0, 1, {});
         twoAndEdges(&sketch, {edge});
         GraphCanvas canvas;
         look(canvas, sketch);
@@ -348,14 +350,14 @@ private slots:
     void anEdgeIsDrawnInItsOwnLine() {
         Sketch sketch;
         GraphCanvas canvas;
-        twoAndEdges(&sketch, {edgeOf(0, 1, "plays")});
+        twoAndEdges(&sketch, {edgeOf(0, 1, {})});
         look(canvas, sketch);
         const int from = int(canvas.pointOf(1).x()) + 30, to = across + 50;
         QMap<GraphDrawing::Line, QPair<int, int>> seen;
         int row = -1;
         for (const GraphDrawing::Line line :
              {GraphDrawing::Line::Solid, GraphDrawing::Line::Dashed, GraphDrawing::Line::DashDotted, GraphDrawing::Line::Dotted}) {
-            GraphDrawing::Edge edge = edgeOf(0, 1, "plays");
+            GraphDrawing::Edge edge = edgeOf(0, 1, {});
             edge.color = "red";
             edge.width = 2;
             edge.line = line;
@@ -378,7 +380,7 @@ private slots:
     void anEdgeAcrossIsStillDashedUnlessItsOwnerSaysOtherwise() {
         Sketch sketch;
         GraphCanvas canvas;
-        GraphDrawing::Edge edge = edgeOf(0, 1, "is on", true);
+        GraphDrawing::Edge edge = edgeOf(0, 1, {}, true);
         twoAndEdges(&sketch, {edge});
         look(canvas, sketch);
         const int from = int(canvas.pointOf(1).x()) + 30, to = across + 50;
@@ -394,7 +396,7 @@ private slots:
     void aFaintEdgeIsPalerAndNeverLit() {
         Sketch sketch;
         GraphCanvas canvas;
-        GraphDrawing::Edge edge = edgeOf(0, 1, "plays");
+        GraphDrawing::Edge edge = edgeOf(0, 1, {});
         edge.color = "red";
         twoAndEdges(&sketch, {edge});
         look(canvas, sketch);
@@ -415,7 +417,7 @@ private slots:
         Sketch sketch;
         GraphCanvas canvas;
         // Two, one each way, and a third nowhere near them.
-        twoAndEdges(&sketch, {edgeOf(0, 1, "plays"), edgeOf(1, 0, "samples")});
+        twoAndEdges(&sketch, {edgeOf(0, 1, {}), edgeOf(1, 0, {})});
         look(canvas, sketch);
         QVERIFY(!canvas.sideBySide());
         // As it always was: one over the other.
