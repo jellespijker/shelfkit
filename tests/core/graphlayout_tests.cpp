@@ -69,6 +69,22 @@ private slots:
         QCOMPARE(one.positions(), settled);
     }
 
+    void everyNodeFixedIsThePictureAsGiven() {
+        // A caller that places and fixes every node gets its places back,
+        // with no step of the simulation: positions out are positions in.
+        const QList<QPointF> given{{-100, 3}, {0, 0}, {100, -7}, {0, 0}, {35.5, 80}};
+        QList<bool> ring(5, false);
+        ring[4] = true;
+        GraphLayout layout;
+        layout.start(5, madeUpEdges(5), given, QList<bool>(5, true), 1, ring, QList<bool>(5, true));
+        QVERIFY(layout.settled());
+        QCOMPARE(layout.positions(), given);
+        QVERIFY(!layout.step());
+        layout.settle();
+        QCOMPARE(layout.steps(), 0);
+        QCOMPARE(layout.positions(), given);
+    }
+
     void nothingPilesUp() {
         for (const int count : {1, 2, 40, 400}) {
             GraphLayout layout;

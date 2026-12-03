@@ -18,8 +18,8 @@ _Avoid_: Relation, link, connection, arc
 **Ring**:
 The **nodes** a graph view stands around the others, outside them: what the nodes
 shown connect to beyond what is shown. They are held in place by their **edges**,
-and the nodes inside never feel them.
-_Avoid_: Halo, outer nodes, satellites
+and the nodes inside never feel them. In `GraphDrawing` such a node is `outer`.
+_Avoid_: Halo, satellites
 
 **Kind**:
 The app's own name for what sort of **node** or **edge** one is. The kit compares

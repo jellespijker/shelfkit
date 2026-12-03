@@ -12,10 +12,19 @@ to a commit and compiles it into its own binary. Why, and what never goes in her
 | `shelfkit_core` | what runs with no window | Qt Core, Qt Network |
 | `shelfkit_quick` | what is drawn | `shelfkit_core`, Qt Quick |
 
-In it so far: the graph's layout (`shelfkit::GraphLayout`, in `shelfkit_core`), a
-force-directed simulation that settles to the same picture for the same graph.
-Next: its canvas, in `shelfkit_quick`, which until then holds a stand-in; then a
-provider of language models with a main and a quick tier.
+In it so far, the graph view:
+
+- `shelfkit::GraphLayout` (core): a force-directed simulation that settles to the
+  same picture for the same graph. Nodes the caller places and fixes stay put; with
+  every node fixed nothing is simulated at all.
+- `shelfkit::GraphDrawing` (quick): a graph as the canvas draws it. An app subclasses
+  it and says its graph in the glossary's terms: nodes with a kind, a name and a
+  colour, edges with a kind. It lays itself out between frames, and says where the
+  keyboard goes from a node (`toward`).
+- `shelfkit::GraphCanvas` (quick): the `QQuickPaintedItem` that draws a drawing, pans,
+  zooms and finds the node under a point. The app registers it with QML itself.
+
+Next: a provider of language models with a main and a quick tier.
 
 ## In an app
 
@@ -26,7 +35,7 @@ target_link_libraries(app_core PUBLIC shelfkit_core)       # below the window
 target_link_libraries(app_window PRIVATE shelfkit_quick)   # the window only
 ```
 
-Headers are included from the kit's `src`: `#include "shelfkit/core/graphlayout.h"`. Added
+Headers are included from the kit's `src`: `#include "shelfkit/quick/graphcanvas.h"`. Added
 this way the kit builds no tests, and a warning in it does not fail the app's build.
 
 ## Building it alone

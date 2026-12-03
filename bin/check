@@ -30,7 +30,8 @@ CORE_TEST_QT_MODULES = (*CORE_QT_MODULES, "QtTest")
 CORE_QT_LIBRARIES = ("libQt6Core", "libQt6Network", "libQt6Test")
 # Headers of system libraries the kit uses, found by pkg-config in CMakeLists.txt.
 # A header of an app never goes here.
-SYSTEM_HEADERS: tuple[str, ...] = ()
+# pthread.h: ThreadClock reads a thread's own CPU clock (POSIX).
+SYSTEM_HEADERS: tuple[str, ...] = ("pthread.h",)
 
 
 def qt_module_dirs(include_dirs: list[Path]) -> dict[str, Path]:
