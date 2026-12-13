@@ -10,11 +10,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <functional>
 
 using namespace shelfkit;
 using Code = Failure::Code;
@@ -27,8 +29,24 @@ constexpr int patience = 10000;
 // as it is told, or never.
 class FakeServer {
 public:
+    // What it answers a request with, by what was asked.
+    using Answer = std::function<std::pair<int, QByteArray>(const QJsonObject &asked)>;
+
     explicit FakeServer(int status = 200, QByteArray body = {}, bool silent = false)
         : m_status(status), m_body(std::move(body)), m_silent(silent) {
+        listen();
+    }
+    explicit FakeServer(Answer answer) : m_status(200), m_silent(false), m_answer(std::move(answer)) { listen(); }
+
+    [[nodiscard]] QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+    [[nodiscard]] QJsonObject json() const { return QJsonDocument::fromJson(body).object(); }
+
+    QByteArray head, body;
+    QList<QJsonObject> asked; // every request's body, in turn
+    int requests = 0;
+
+private:
+    void listen() {
         m_server.listen(QHostAddress::LocalHost);
         QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
             while (QTcpSocket *socket = m_server.nextPendingConnection()) {
@@ -38,13 +56,6 @@ public:
         });
     }
 
-    [[nodiscard]] QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
-    [[nodiscard]] QJsonObject json() const { return QJsonDocument::fromJson(body).object(); }
-
-    QByteArray head, body;
-    int requests = 0;
-
-private:
     void read(QTcpSocket *socket) {
         QByteArray &buffer = m_buffers[socket];
         buffer += socket->readAll();
@@ -63,10 +74,12 @@ private:
         body = buffer.mid(end + 4, length);
         buffer.clear();
         ++requests;
+        asked.append(json());
         if (m_silent)
             return;
-        socket->write("HTTP/1.1 " + QByteArray::number(m_status) + " Status\r\nContent-Type: application/json\r\nContent-Length: "
-                      + QByteArray::number(m_body.size()) + "\r\nConnection: close\r\n\r\n" + m_body);
+        const auto [status, reply] = m_answer ? m_answer(json()) : std::pair{m_status, m_body};
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " Status\r\nContent-Type: application/json\r\nContent-Length: "
+                      + QByteArray::number(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply);
         socket->disconnectFromHost();
     }
 
@@ -74,8 +87,29 @@ private:
     int m_status;
     QByteArray m_body;
     bool m_silent;
+    Answer m_answer;
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };
+
+// Server-sent events, as the Anthropic API streams an answer in these pieces.
+QByteArray anthropicStreams(const QStringList &pieces, const QByteArray &ending = {}) {
+    QByteArray events = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n";
+    for (const QString &piece : pieces) {
+        const QJsonObject event{{"type", "content_block_delta"}, {"delta", QJsonObject{{"type", "text_delta"}, {"text", piece}}}};
+        events += "event: content_block_delta\ndata: " + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n";
+    }
+    return events + ending + "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+}
+
+// As a server that speaks the OpenAI chat API streams one.
+QByteArray openAiStreams(const QStringList &pieces, const QByteArray &ending = {}) {
+    QByteArray events;
+    for (const QString &piece : pieces) {
+        const QJsonObject chunk{{"choices", QJsonArray{QJsonObject{{"delta", QJsonObject{{"content", piece}}}}}}};
+        events += "data: " + QJsonDocument(chunk).toJson(QJsonDocument::Compact) + "\n\n";
+    }
+    return events + ending + "data: [DONE]\n\n";
+}
 
 QByteArray anthropicSays(const QString &text) {
     return QJsonDocument(QJsonObject{{"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}}}}).toJson();
@@ -106,6 +140,16 @@ struct Outcome {
     std::optional<Failure> failure;
 };
 
+AiRequest asking(const QString &prompt, AiRequest::Tier tier = AiRequest::Main, const QString &system = {}) {
+    return {.system = system, .prompt = prompt, .tier = tier, .model = {}};
+}
+
+// Every piece a streamed request gave, joined by "|", and how it ended.
+struct Streamed {
+    QString pieces;
+    Outcome outcome;
+};
+
 // Asks, and waits for whichever it says.
 Outcome ask(AiProvider &provider, const AiRequest &request) {
     QSignalSpy answered(&provider, &AiProvider::answered);
@@ -133,6 +177,17 @@ QString answerOf(const Outcome &outcome) {
 // The failure, or a Said one that says there was none.
 Failure failureOf(const Outcome &outcome) {
     return outcome.failure.value_or(Failure::said(QStringLiteral("no failure: ") + outcome.answer.value_or(QString())));
+}
+
+Streamed askStreamed(AiProvider &provider, const AiRequest &request) {
+    QStringList pieces;
+    const QMetaObject::Connection keep =
+        QObject::connect(&provider, &AiProvider::delta, [&pieces](const QString &piece) { pieces << piece; });
+    Streamed streamed;
+    streamed.outcome = ask(provider, request);
+    QObject::disconnect(keep);
+    streamed.pieces = pieces.join(u'|');
+    return streamed;
 }
 
 // PATH holds nothing but this folder while it lives.
@@ -384,7 +439,8 @@ private slots:
         QCOMPARE(answerOf(ask(*codex, {.system = {}, .prompt = QStringLiteral("p"), .tier = AiRequest::Quick, .model = {}})),
                  QStringLiteral("[exec][--skip-git-repo-check][--ephemeral][--ignore-user-config][--sandbox][read-only][--color][never]"
                                 "[--model][gpt-6-luna][-]"));
-        QVERIFY(!Ai::agent(QStringLiteral("grok")));
+        QVERIFY(!Ai::agent(QStringLiteral("grok"))); // not on PATH
+        QVERIFY(!Ai::agent(QStringLiteral("agy")));  // nor one the kit runs
     }
 
     void theSettingsChooseTheProvider() {
@@ -500,6 +556,340 @@ private slots:
         QCOMPARE(Failure::said(QStringLiteral("as it was said")).arguments(), QStringList{QStringLiteral("as it was said")});
         QCOMPARE(Failure(Code::AiError, {}, 3).count(), qint64{3});
         QVERIFY(failure != Failure(Code::AiTimedOut, {QStringLiteral("elsewhere")}));
+    }
+
+    // --------------------------------------------------- the answer as it is written
+
+    void anAnswerIsWholeUnlessItIsStreamed() {
+        FakeServer server(200, anthropicSays(QStringLiteral("Words out.")));
+        AnthropicProvider provider(QStringLiteral("k"), server.url());
+        QVERIFY(!provider.streamed());
+        const Streamed whole = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(answerOf(whole.outcome), QStringLiteral("Words out."));
+        QCOMPARE(whole.pieces, QString()); // no pieces before it
+        QVERIFY(!server.json().contains("stream"));
+    }
+
+    void theAnthropicApiStreamsTheAnswer() {
+        FakeServer server(200, anthropicStreams({QStringLiteral("Words "), QStringLiteral("out.\n")}));
+        AnthropicProvider provider(QStringLiteral("k"), server.url());
+        provider.setStreamed(true);
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(streamed.pieces, QStringLiteral("Words |out.\n"));
+        QCOMPARE(answerOf(streamed.outcome), QStringLiteral("Words out."));
+        QCOMPARE(server.json().value("stream"), QJsonValue(true));
+    }
+
+    void anOpenAiServerStreamsTheAnswer() {
+        FakeServer server(200, openAiStreams({QStringLiteral("Words "), QString(), QStringLiteral("out.")}));
+        OpenAiProvider provider(server.url());
+        provider.setStreamed(true);
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(streamed.pieces, QStringLiteral("Words |out."));
+        QCOMPARE(answerOf(streamed.outcome), QStringLiteral("Words out."));
+        QCOMPARE(server.json().value("stream"), QJsonValue(true));
+
+        OpenAiProvider whole(server.url());
+        (void)ask(whole, asking(QStringLiteral("p")));
+        QCOMPARE(server.json().value("stream"), QJsonValue(false)); // as it always was
+    }
+
+    void aStreamThatEndsInAnErrorFails() {
+        const QByteArray overloaded = R"(event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"busy"}}
+
+)";
+        FakeServer anthropic(200, anthropicStreams({}, overloaded));
+        AnthropicProvider api(QStringLiteral("k"), anthropic.url());
+        api.setStreamed(true);
+        QCOMPARE(failureOf(askStreamed(api, asking(QStringLiteral("p"))).outcome), Failure(Code::AiLimited, {anthropic.url(), "busy"}));
+
+        FakeServer openAi(200, openAiStreams({}, "data: {\"error\":{\"message\":\"it broke\"}}\n\n"));
+        OpenAiProvider server(openAi.url());
+        server.setStreamed(true);
+        QCOMPARE(failureOf(askStreamed(server, asking(QStringLiteral("p"))).outcome),
+                 Failure(Code::AiAnswered, {openAi.url(), "it broke"}));
+
+        // An error before the stream began is said as a whole one is.
+        FakeServer refusing(401, errorSaying("authentication_error", "invalid x-api-key"));
+        AnthropicProvider refused(QStringLiteral("k"), refusing.url());
+        refused.setStreamed(true);
+        QCOMPARE(failureOf(askStreamed(refused, asking(QStringLiteral("p"))).outcome), Failure(Code::AiRefusedKey, {refusing.url()}));
+
+        FakeServer empty(200, openAiStreams({}));
+        OpenAiProvider nothing(empty.url());
+        nothing.setStreamed(true);
+        QCOMPARE(failureOf(askStreamed(nothing, asking(QStringLiteral("p"))).outcome), Failure(Code::AiAnsweredNothing, {"127.0.0.1"}));
+    }
+
+    void aProgramsAnswerIsStreamedAsItWritesIt() {
+        QTemporaryDir folder;
+        const QString writer = program(folder, QStringLiteral("writer"),
+                                       "printf 'Words '\n"
+                                       "/bin/sleep 0.3\n"
+                                       "printf 'out.'\n");
+        CommandProvider provider({writer});
+        provider.setStreamed(true);
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(streamed.pieces, QStringLiteral("Words |out."));
+        QCOMPARE(answerOf(streamed.outcome), QStringLiteral("Words out."));
+    }
+
+    void aProgramsFirstWordsAreHeldWhileTheyMayBeARefusal() {
+        QTemporaryDir folder;
+        // Says its refusal on standard output, as a harness does, then stops.
+        const QString refusing = program(folder, QStringLiteral("refusing"),
+                                         "printf 'There is no model opux.'\n"
+                                         "exit 1\n");
+        CommandProvider provider({refusing});
+        provider.setStreamed(true);
+        provider.setModelVariables({}, QStringLiteral("THE_MODEL"));
+        provider.setModels({.main = QStringLiteral("opux"), .quick = {}});
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(streamed.pieces, QString());
+        QCOMPARE(failureOf(streamed.outcome), Failure(Code::AiModelRefused, {"refusing", "opux", "There is no model opux."}));
+    }
+
+    // --------------------------------------------------------------- a conversation
+
+    void aConversationGoesToAnApiAsItsMessages() {
+        const QList<AiTurn> turns{{.role = QStringLiteral("user"), .text = QStringLiteral("First question.")},
+                                  {.role = QStringLiteral("assistant"), .text = QStringLiteral("First answer.")}};
+        AiRequest request = asking(QStringLiteral("Second question."), AiRequest::Main, QStringLiteral("Be brief."));
+        request.turns = turns;
+        const auto rolesAndTexts = [](const QJsonArray &messages) {
+            QStringList said;
+            for (const QJsonValue &message : messages)
+                said << message.toObject().value("role").toString() + u':' + message.toObject().value("content").toString();
+            return said;
+        };
+
+        FakeServer anthropic(200, anthropicSays(QStringLiteral("Second answer.")));
+        AnthropicProvider api(QStringLiteral("k"), anthropic.url());
+        QCOMPARE(answerOf(ask(api, request)), QStringLiteral("Second answer."));
+        QCOMPARE(rolesAndTexts(anthropic.json().value("messages").toArray()),
+                 QStringList({"user:First question.", "assistant:First answer.", "user:Second question."}));
+        QCOMPARE(anthropic.json().value("system").toString(), QStringLiteral("Be brief."));
+
+        FakeServer openAi(200, openAiSays(QStringLiteral("Second answer.")));
+        OpenAiProvider server(openAi.url());
+        QCOMPARE(answerOf(ask(server, request)), QStringLiteral("Second answer."));
+        QCOMPARE(rolesAndTexts(openAi.json().value("messages").toArray()),
+                 QStringList({"system:Be brief.", "user:First question.", "assistant:First answer.", "user:Second question."}));
+    }
+
+    void aProgramReadsTheConversationBeforeThePrompt() {
+        QTemporaryDir folder;
+        CommandProvider provider({program(folder, QStringLiteral("echo-model"), "exec /bin/cat\n")});
+        AiRequest request = asking(QStringLiteral("Second question."), AiRequest::Main, QStringLiteral("Be brief."));
+        request.turns = {{.role = QStringLiteral("user"), .text = QStringLiteral("First question.")},
+                         {.role = QStringLiteral("assistant"), .text = QStringLiteral("First answer.")}};
+        QCOMPARE(answerOf(ask(provider, request)),
+                 QStringLiteral("Be brief.\n\nUser:\nFirst question.\n\nAssistant:\nFirst answer.\n\nUser:\nSecond question."));
+    }
+
+    // ---------------------------------------------------------- a shape for the answer
+
+    void aShapeGoesToAServerThatCanHoldTheModelToIt() {
+        const QJsonObject shape{{"type", "object"}, {"properties", QJsonObject{{"title", QJsonObject{{"type", "string"}}}}}};
+        AiRequest request = asking(QStringLiteral("p"), AiRequest::Quick);
+        request.format = shape;
+
+        FakeServer openAi(200, openAiSays(QStringLiteral("{\"title\": \"x\"}")));
+        OpenAiProvider server(openAi.url());
+        QVERIFY(!answerOf(ask(server, request)).startsWith(u'<'));
+        const QJsonObject format = openAi.json().value("response_format").toObject();
+        QCOMPARE(format.value("type").toString(), QStringLiteral("json_schema"));
+        QCOMPARE(format.value("json_schema").toObject().value("schema").toObject(), shape);
+        QVERIFY(!format.value("json_schema").toObject().value("name").toString().isEmpty());
+        (void)ask(server, asking(QStringLiteral("p")));
+        QVERIFY(!openAi.json().contains("response_format")); // none asked, none sent
+
+        FakeServer anthropic(200, anthropicSays(QStringLiteral("{}")));
+        AnthropicProvider api(QStringLiteral("k"), anthropic.url());
+        (void)ask(api, request);
+        QCOMPARE(QJsonObject(anthropic.json()).keys(), QStringList({"max_tokens", "messages", "model"})); // left to the prompt
+    }
+
+    // ------------------------------------------------ another model after a refused one
+
+    void aRefusedModelIsTheFailureUnlessAnotherMayBeTried() {
+        FakeServer server([](const QJsonObject &asked) {
+            if (asked.value("model").toString() == QLatin1String("gone"))
+                return std::pair{404, errorSaying("not_found_error", "model: gone")};
+            return std::pair{200, anthropicSays(QStringLiteral("From ") + asked.value("model").toString())};
+        });
+        AnthropicProvider provider(QStringLiteral("k"), server.url());
+        provider.setModels({.main = QStringLiteral("chosen"), .quick = QStringLiteral("gone")});
+        QSignalSpy noted(&provider, &AiProvider::noted);
+        QCOMPARE(failureOf(ask(provider, asking(QStringLiteral("p"), AiRequest::Quick))), Failure(Code::AiNoModel, {server.url(), "gone"}));
+        QCOMPARE(server.requests, 1);
+
+        provider.setTryAnotherModel(true);
+        QCOMPARE(answerOf(ask(provider, asking(QStringLiteral("p"), AiRequest::Quick))), QStringLiteral("From chosen"));
+        QCOMPARE(server.requests, 3);
+        QCOMPARE(noted.count(), 1);
+        QCOMPARE(noted.first().first().value<Failure>(), Failure(Code::AiModelReplaced, {"gone", "chosen"}));
+
+        // The main model refused: the provider's own default, once.
+        provider.setModels({.main = QStringLiteral("gone"), .quick = {}});
+        QCOMPARE(answerOf(ask(provider, asking(QStringLiteral("p")))), QStringLiteral("From ") + AnthropicProvider::defaultMain);
+        QCOMPARE(noted.last().first().value<Failure>(), Failure(Code::AiModelToDefault, {"gone"}));
+    }
+
+    void anotherModelIsTriedOnceAndOnlyForTheModel() {
+        int asked = 0;
+        FakeServer refusing([&asked](const QJsonObject &) {
+            ++asked;
+            return std::pair{404, errorSaying("not_found_error", "model: any")};
+        });
+        OpenAiProvider server(refusing.url());
+        server.setTryAnotherModel(true);
+        server.setModels({.main = QStringLiteral("one"), .quick = QStringLiteral("two")});
+        QCOMPARE(failureOf(ask(server, asking(QStringLiteral("p"), AiRequest::Quick))).code(), Code::AiNoModel);
+        QCOMPARE(asked, 2); // "two", then "one", and no more
+
+        FakeServer limited(429, errorSaying("rate_limit_error", "slow down"));
+        OpenAiProvider busy(limited.url());
+        busy.setTryAnotherModel(true);
+        busy.setModels({.main = QStringLiteral("one"), .quick = QStringLiteral("two")});
+        QCOMPARE(failureOf(ask(busy, asking(QStringLiteral("p"), AiRequest::Quick))).code(), Code::AiLimited);
+        QCOMPARE(limited.requests, 1); // a limit is no better on another model
+
+        // Nothing to try when the provider's own default was the one refused.
+        QCOMPARE(busy.anotherModel(QString(), Failure(Code::AiNoModel, {"x", "y"})), std::nullopt);
+        QCOMPARE(busy.anotherModel(QStringLiteral("two"), Failure(Code::AiNoModel, {"x", "y"})), std::optional(QStringLiteral("one")));
+        QCOMPARE(busy.anotherModel(QStringLiteral("one"), Failure(Code::AiNoModel, {"x", "y"})), std::optional(QString()));
+    }
+
+    void aProgramThatRefusesAModelIsAskedWithoutIt() {
+        QTemporaryDir folder;
+        const QString picky = program(folder, QStringLiteral("picky"),
+                                      "[ \"$1\" = --model ] && { echo \"unknown model $2\" >&2; exit 1; }\n"
+                                      "printf 'answered by its default'\n");
+        CommandProvider provider({picky});
+        provider.setModelFlag(QStringLiteral("--model"));
+        provider.setModels({.main = QStringLiteral("opux"), .quick = {}});
+        provider.setTryAnotherModel(true);
+        provider.setStreamed(true);
+        QSignalSpy noted(&provider, &AiProvider::noted);
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QCOMPARE(answerOf(streamed.outcome), QStringLiteral("answered by its default"));
+        QCOMPARE(streamed.pieces, QStringLiteral("answered by its default"));
+        QCOMPARE(noted.count(), 1);
+        QCOMPARE(noted.first().first().value<Failure>(), Failure(Code::AiModelToDefault, {"opux"}));
+    }
+
+    void noOtherModelOnceTheAnswerHasBegun() {
+        QTemporaryDir folder;
+        // Writes more than any refusal, then fails saying "model".
+        const QString breaks = program(folder, QStringLiteral("breaks"),
+                                       "i=0; while [ $i -lt 70 ]; do printf 'ten words '; i=$((i+1)); done\n"
+                                       "/bin/sleep 0.2\n"
+                                       "echo 'the model went away' >&2; exit 1\n");
+        CommandProvider provider({breaks});
+        provider.setModelVariables({}, QStringLiteral("THE_MODEL"));
+        provider.setModels({.main = QStringLiteral("opux"), .quick = {}});
+        provider.setTryAnotherModel(true);
+        provider.setStreamed(true);
+        QSignalSpy noted(&provider, &AiProvider::noted);
+        const Streamed streamed = askStreamed(provider, asking(QStringLiteral("p")));
+        QVERIFY(streamed.pieces.startsWith(QStringLiteral("ten words ")));
+        QCOMPARE(failureOf(streamed.outcome).code(), Code::AiModelRefused);
+        QCOMPARE(noted.count(), 0);
+    }
+
+    // ------------------------------------------------- more harnesses Omarchy names
+
+    void grokAndPiRunWithTheirToolsOffAndReadThePromptFromAFile() {
+        QTemporaryDir folder;
+        // Each prints its arguments, and what is in a file one of them names.
+        const QByteArray script =
+            "for a in \"$@\"; do printf '[%s]' \"$a\"; f=\"${a#@}\"; [ -f \"$f\" ] && printf '{%s}' \"$(/bin/cat \"$f\")\"; done\n"
+            "printf ' %s %s' \"$GROK_HOME\" \"$PWD\"\n";
+        program(folder, QStringLiteral("grok"), script);
+        program(folder, QStringLiteral("pi"), script);
+        program(folder, QStringLiteral("omarchy-agent-account-home"), "printf '/accounts/%s\\n' \"$1\"\n");
+        const OnlyOnPath path(folder.path());
+        qunsetenv("GROK_HOME");
+
+        const auto grok = Ai::agent(QStringLiteral("grok"));
+        QVERIFY(grok);
+        QCOMPARE(grok->name(), QStringLiteral("grok"));
+        grok->setModels({.main = QStringLiteral("grok-4.6"), .quick = {}});
+        const QString answer = answerOf(ask(*grok, asking(QStringLiteral("Words in."), AiRequest::Main, QStringLiteral("Be brief."))));
+        static const QRegularExpression file(QStringLiteral("\\[[^\\]]*\\.md\\]"));
+        QString plain = answer;
+        plain.replace(file, QStringLiteral("[FILE]"));
+        QVERIFY2(
+            plain.startsWith(QStringLiteral("[--prompt-file][FILE]{Be brief.\n\nWords in.}[--output-format][plain][--permission-mode][plan]"
+                                            "[--no-subagents][--model][grok-4.6][--disable-web-search] /accounts/grok ")),
+            qPrintable(answer));
+        QVERIFY2(!answer.contains(folder.path()), qPrintable(answer)); // an empty folder of its own
+
+        const auto pi = Ai::agent(QStringLiteral("pi"));
+        QVERIFY(pi);
+        const QString piAnswer = answerOf(ask(*pi, asking(QStringLiteral("Words in."))));
+        static const QRegularExpression atFile(QStringLiteral("\\[@[^\\]]*\\.md\\]"));
+        QString piPlain = piAnswer;
+        piPlain.replace(atFile, QStringLiteral("[@FILE]"));
+        QVERIFY2(piPlain.startsWith(QStringLiteral("[-p][--no-session][--no-tools][--no-mcp][--no-extensions][--no-skills]"
+                                                   "[--no-prompt-templates][--no-context-files][@FILE]{\n\nWords in.}  ")),
+                 qPrintable(piAnswer));
+
+        // The prompt's file is gone once the program is.
+        static const QRegularExpression named(QStringLiteral("\\[@([^\\]]*\\.md)\\]"));
+        QVERIFY(!QFile::exists(named.match(piAnswer).captured(1)));
+
+        AiSettings settings;
+        settings.provider = QStringLiteral("pi");
+        QCOMPARE(Ai::provider(settings)->name(), QStringLiteral("pi"));
+    }
+
+    // ------------------------------------------------- what a request did, for a log
+
+    void aRequestReportsWhatItDidAndNeverWhatItSaid() {
+        FakeServer server(200, anthropicSays(QStringLiteral("12345")));
+        AnthropicProvider provider(QStringLiteral("k"), server.url());
+        QSignalSpy ended(&provider, &AiProvider::ended);
+        AiRequest request = asking(QStringLiteral("1234"), AiRequest::Quick, QStringLiteral("12"));
+        request.turns = {{.role = QStringLiteral("user"), .text = QStringLiteral("123")}};
+        (void)ask(provider, request);
+        QCOMPARE(ended.count(), 1);
+        const auto report = ended.first().first().value<AiReport>();
+        QCOMPARE(report.provider, QStringLiteral("anthropic"));
+        QCOMPARE(report.model, QString::fromLatin1(AnthropicProvider::defaultQuick));
+        QCOMPARE(report.tier, AiRequest::Quick);
+        QCOMPARE(report.sent, qint64{9});
+        QCOMPARE(report.received, qint64{5});
+        QVERIFY(report.milliseconds >= 0);
+        QVERIFY(!report.failure);
+
+        FakeServer refusing(500, errorSaying("api_error", "it broke"));
+        AnthropicProvider refused(QStringLiteral("k"), refusing.url());
+        QSignalSpy failedEnded(&refused, &AiProvider::ended);
+        (void)ask(refused, asking(QStringLiteral("p")));
+        QCOMPARE(failedEnded.count(), 1);
+        QCOMPARE(failedEnded.first().first().value<AiReport>().failure,
+                 std::optional(Failure(Code::AiAnswered, {refusing.url(), "it broke"})));
+
+        // A cancelled request says nothing, a report least of all.
+        FakeServer silent(200, {}, true);
+        OpenAiProvider waiting(silent.url());
+        QSignalSpy none(&waiting, &AiProvider::ended);
+        waiting.ask(asking(QStringLiteral("p")));
+        QTRY_COMPARE_WITH_TIMEOUT(silent.requests, 1, patience);
+        waiting.cancel();
+        QTest::qWait(200);
+        QCOMPARE(none.count(), 0);
+    }
+
+    void aBatchCountsItsConversations() {
+        AiEstimate estimate;
+        AiRequest request = asking(QStringLiteral("1234"));
+        request.turns = {{.role = QStringLiteral("user"), .text = QStringLiteral("12345678")}};
+        estimate.add(request);
+        QCOMPARE(estimate.main.characters, qint64{12});
     }
 };
 

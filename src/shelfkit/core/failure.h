@@ -47,6 +47,10 @@ public:
         AiAnswered,        // {where, what it said}: an error, in its own words
         AiError,           // {where, HTTP status}: an error, without words
         AiAnsweredNothing, // {name}
+
+        // Said with `noted`: the request goes on (AiProvider::setTryAnotherModel).
+        AiModelReplaced,  // {the model refused, the model asked instead}
+        AiModelToDefault, // {the model refused}: the provider's own default is asked instead
     };
     Q_ENUM(Code)
 

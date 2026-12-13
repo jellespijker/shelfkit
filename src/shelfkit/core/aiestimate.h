@@ -23,7 +23,12 @@ struct AiEstimate {
     static constexpr int charactersPerToken = 4;
 
     // One request as it would be sent.
-    void add(const AiRequest &request) { add(request.tier, request.system.size() + request.prompt.size()); }
+    void add(const AiRequest &request) {
+        qint64 characters = request.system.size() + request.prompt.size();
+        for (const AiTurn &turn : request.turns)
+            characters += turn.text.size();
+        add(request.tier, characters);
+    }
     // Requests of a tier that would send so many characters between them.
     void add(AiRequest::Tier tier, qint64 characters, int requests = 1) {
         Count &count = tier == AiRequest::Quick ? quick : main;

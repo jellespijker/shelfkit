@@ -39,13 +39,19 @@ _Avoid_: Type, class, category
 
 **Provider**:
 Where a language model an app asks runs: a program, an API, a server. The app asks
-it a system text and a prompt, and it answers in words or with a **failure**.
+it a system text, any **turns** and a prompt, and it answers in words or with a
+**failure**.
 _Avoid_: Backend, client, LLM
 
 **Tier**:
 What kind of work a request is, which decides its model. Main is for what a person
 reads; quick is for reading and parsing into structure, done by a smaller model.
 _Avoid_: Level, size
+
+**Turn**:
+One earlier part of a conversation with a **provider**: what was asked (`user`) or
+answered (`assistant`). A request's prompt goes on from its turns.
+_Avoid_: Message, exchange
 
 **Failure**:
 Why something couldn't be done, as a code and the words that fill it in, never as a

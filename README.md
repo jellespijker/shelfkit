@@ -36,11 +36,16 @@ A provider of language models, all of it in the core:
 - `shelfkit::AiProvider`: a system text and a prompt in, words out, one request at a
   time. Each request is of a **tier**: main, for what a person reads, or quick, for
   reading into structure, each with its own model. Subclasses run a program that
-  reads the prompt on standard input (`CommandProvider`, which runs Claude Code and
-  Codex with their tools off), the Anthropic API, or any server that speaks the
-  OpenAI chat API. It logs and caches nothing asked or answered, and says whether
-  what is asked stays on this computer (`local()`); whether it may leave is the
-  app's rule, asked before it calls the kit.
+  reads the prompt on standard input or from a file (`CommandProvider`, which runs
+  Claude Code, Codex, Grok and Pi with their tools off), the Anthropic API, or any
+  server that speaks the OpenAI chat API. It logs and caches nothing asked or
+  answered, and says whether what is asked stays on this computer (`local()`);
+  whether it may leave is the app's rule, asked before it calls the kit.
+  Off or empty until an app asks for them: the answer as it is written (`delta`,
+  `setStreamed`), the **turns** of a conversation before the prompt, a JSON Schema
+  for the answer's shape (`format`), another model once after a refused one
+  (`setTryAnotherModel`, said by `noted`), and `ended`, what a request did for the
+  app's log: provider, model, tier, sizes, time and failure, never the text.
 - `shelfkit::Ai::provider` (`aichoice.h`): the provider an app's settings name, or
   Omarchy's default agent, set up to run.
 - `shelfkit::AiEstimate`: the requests, tokens and cost of a batch, before any is

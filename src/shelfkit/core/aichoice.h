@@ -12,14 +12,16 @@
 namespace shelfkit {
 
 struct AiSettings {
-    // "auto", "claude", "codex", "anthropic", "openai", "command" or "off".
+    // "auto", "claude", "codex", "grok", "pi", "anthropic", "openai",
+    // "command" or "off".
     //
     //   auto       Omarchy's default agent (~/.config/omarchy/defaults/agent)
     //              when the kit can run it with its tools off, then Claude
     //              Code, then Codex, then the Anthropic API when a key is set.
     //              It never picks a server by itself: where the text goes
     //              changes only when asked.
-    //   claude, codex   that harness, signed in with its own subscription
+    //   claude, codex, grok, pi   that harness, signed in with its own
+    //              subscription
     //   anthropic  the API, with `anthropicKey`
     //   openai     the server at `url`, with `key` when it wants one
     //   command    `command`, a program of the person's own
@@ -38,9 +40,9 @@ namespace Ai {
 [[nodiscard]] QString omarchyDefaultFile();
 [[nodiscard]] QString omarchyDefault(const QString &file = {});
 
-// The harness by its Omarchy id ("claude", "codex"), set up as above and with
-// the models each calls its tiers by; null for an id the kit can't run that
-// way, or one that isn't on PATH.
+// The harness by its Omarchy id ("claude", "codex", "grok", "pi"), set up as
+// above and with the models each calls its tiers by; null for an id the kit
+// can't run that way, or one that isn't on PATH.
 [[nodiscard]] std::unique_ptr<CommandProvider> agent(const QString &id);
 
 // The provider for these settings, with the models they name. Null when there

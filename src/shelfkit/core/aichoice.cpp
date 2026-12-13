@@ -39,7 +39,8 @@ QString omarchyDefault(const QString &file) {
 }
 
 std::unique_ptr<CommandProvider> agent(const QString &id) {
-    if (id != QLatin1String("claude") && id != QLatin1String("codex"))
+    static const QStringList runnable{QStringLiteral("claude"), QStringLiteral("codex"), QStringLiteral("grok"), QStringLiteral("pi")};
+    if (!runnable.contains(id))
         return nullptr;
     const QString program = QStandardPaths::findExecutable(id);
     if (program.isEmpty())
@@ -53,7 +54,7 @@ std::unique_ptr<CommandProvider> agent(const QString &id) {
         // Claude Code takes these aliases for the newest of each family.
         provider->setDefaults({.main = {}, .quick = QStringLiteral("haiku")});
         useOmarchysAccount(*provider, id, QStringLiteral("CLAUDE_CONFIG_DIR"));
-    } else {
+    } else if (id == QLatin1String("codex")) {
         // Codex has no switch for "no tools": it runs without the person's
         // config (which is where its MCP servers are), in its read-only
         // sandbox, keeping no session. "-" has it read the prompt from
@@ -63,6 +64,20 @@ std::unique_ptr<CommandProvider> agent(const QString &id) {
                                                           "--sandbox", "read-only", "--color", "never", "-"});
         provider->setDefaults({.main = {}, .quick = QStringLiteral("gpt-6-luna")});
         useOmarchysAccount(*provider, id, QStringLiteral("CODEX_HOME"));
+    } else if (id == QLatin1String("grok")) {
+        // Grok has no switch for "no tools" either: it runs in plan mode,
+        // where it may change nothing, with no subagents and no web. It takes
+        // a prompt as an argument or from a file, and a long one is far
+        // longer than an argument may be. No small model of it is known.
+        provider = std::make_unique<CommandProvider>(QStringList{program, "--prompt-file", "{prompt-file}", "--output-format", "plain",
+                                                                 "--permission-mode", "plan", "--no-subagents", "--disable-web-search"});
+        useOmarchysAccount(*provider, id, QStringLiteral("GROK_HOME"));
+    } else {
+        // Pi has a switch for each thing it could reach, and reads the prompt
+        // from the file named after "@".
+        provider =
+            std::make_unique<CommandProvider>(QStringList{program, "-p", "--no-session", "--no-tools", "--no-mcp", "--no-extensions",
+                                                          "--no-skills", "--no-prompt-templates", "--no-context-files", "@{prompt-file}"});
     }
     provider->setDisplayName(id);
     provider->setModelFlag(QStringLiteral("--model"));
@@ -98,7 +113,8 @@ std::unique_ptr<AiProvider> provider(const AiSettings &settings, Failure *why, c
             return none(Failure(Code::AiNoCommand));
         return chosen(std::make_unique<CommandProvider>(command));
     }
-    if (choice == QLatin1String("claude") || choice == QLatin1String("codex")) {
+    if (choice == QLatin1String("claude") || choice == QLatin1String("codex") || choice == QLatin1String("grok")
+        || choice == QLatin1String("pi")) {
         if (auto found = agent(choice))
             return chosen(std::move(found));
         return none(Failure(Code::AiNotInstalled, {choice}));
