@@ -34,7 +34,7 @@ QNetworkRequest jsonRequest(const QUrl &url, int timeout) {
 }
 
 // What a finished reply says when it isn't an answer; nothing when it is one.
-std::optional<Failure> problemOf(QNetworkReply *reply, const QString &where, const QString &model, QByteArray &body) {
+std::optional<Failure> problemOf(QNetworkReply *reply, const QString &where, const QString &model, const QString &key, QByteArray &body) {
     body = reply->isOpen() ? reply->readAll() : QByteArray();
     if (reply->error() == QNetworkReply::NoError)
         return std::nullopt;
@@ -44,7 +44,8 @@ std::optional<Failure> problemOf(QNetworkReply *reply, const QString &where, con
                          .timedOut = error == QNetworkReply::OperationCanceledError || error == QNetworkReply::TimeoutError,
                          .networkReason = reply->errorString(),
                          .body = body,
-                         .model = model});
+                         .model = model,
+                         .key = key});
 }
 
 template <typename Reply> void drop(QPointer<Reply> &reply, QObject *owner) {
@@ -109,8 +110,8 @@ constexpr qsizetype mostErrorBody = 65536;
 
 // What a streamed reply says when it isn't an answer, once it has ended:
 // the body it sent instead of events, or an error event inside them.
-std::optional<Failure> problemOfStream(QNetworkReply *reply, const QString &where, const QString &model, const QByteArray &body,
-                                       const QByteArray &streamError) {
+std::optional<Failure> problemOfStream(QNetworkReply *reply, const QString &where, const QString &model, const QString &key,
+                                       const QByteArray &body, const QByteArray &streamError) {
     const QNetworkReply::NetworkError error = reply->error();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (error == QNetworkReply::NoError && streamError.isEmpty())
@@ -120,7 +121,8 @@ std::optional<Failure> problemOfStream(QNetworkReply *reply, const QString &wher
                    .timedOut = error == QNetworkReply::OperationCanceledError || error == QNetworkReply::TimeoutError,
                    .networkReason = reply->errorString(),
                    .body = error == QNetworkReply::NoError ? streamError : body,
-                   .model = model};
+                   .model = model,
+                   .key = key};
     // Cut off on its way after it began: the network's doing.
     if (error != QNetworkReply::NoError && status == 200)
         said.status = 0;
@@ -430,11 +432,11 @@ void AnthropicProvider::done(QNetworkReply *reply) {
     QString text;
     if (streamed()) {
         read(reply);
-        problem = problemOfStream(reply, m_baseUrl, m_model, m_body, m_streamError);
+        problem = problemOfStream(reply, m_baseUrl, m_model, m_apiKey, m_body, m_streamError);
         text = m_answer;
     } else {
         QByteArray body;
-        problem = problemOf(reply, m_baseUrl, m_model, body);
+        problem = problemOf(reply, m_baseUrl, m_model, m_apiKey, body);
         for (const QJsonValue &block : QJsonDocument::fromJson(body).object().value("content").toArray()) {
             if (block.toObject().value("type").toString() == QLatin1String("text"))
                 text += block.toObject().value("text").toString();
@@ -539,11 +541,11 @@ void OpenAiProvider::done(QNetworkReply *reply) {
     QString text;
     if (streamed()) {
         read(reply);
-        problem = problemOfStream(reply, m_baseUrl, m_model, m_body, m_streamError);
+        problem = problemOfStream(reply, m_baseUrl, m_model, m_apiKey, m_body, m_streamError);
         text = m_answer;
     } else {
         QByteArray body;
-        problem = problemOf(reply, m_baseUrl, m_model, body);
+        problem = problemOf(reply, m_baseUrl, m_model, m_apiKey, body);
         text = QJsonDocument::fromJson(body)
                    .object()
                    .value("choices")
@@ -576,6 +578,21 @@ void OpenAiProvider::done(QNetworkReply *reply) {
 
 // ------------------------------------------------------------------ failures
 
+namespace {
+
+// A key shorter than this is no secret worth blanking words for.
+constexpr qsizetype shortestKey = 6;
+
+// Some servers say the key back to whoever used it, and an app may log or show
+// what they said: the key is blanked before it leaves (#8, as Omabook's #329).
+QString withoutThe(const QString &key, QString said) {
+    if (key.size() >= shortestKey)
+        said.replace(key, u"***"_s);
+    return said;
+}
+
+} // namespace
+
 namespace Ai {
 
 Failure ofServer(const Reply &reply) {
@@ -583,7 +600,7 @@ Failure ofServer(const Reply &reply) {
     if (reply.timedOut)
         return {Code::AiTimedOut, {reply.where}};
     if (reply.status == 0)
-        return {Code::AiUnreachable, {reply.where, reply.networkReason}};
+        return {Code::AiUnreachable, {reply.where, withoutThe(reply.key, reply.networkReason)}};
 
     const QJsonValue error = QJsonDocument::fromJson(reply.body).object().value("error");
     QString message, kind;
@@ -595,6 +612,7 @@ Failure ofServer(const Reply &reply) {
     } else {
         message = error.toString();
     }
+    message = withoutThe(reply.key, message);
 
     if (reply.status == 401 || reply.status == 403)
         return {Code::AiRefusedKey, {reply.where}};

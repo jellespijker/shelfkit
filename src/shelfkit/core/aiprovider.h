@@ -299,6 +299,7 @@ struct Reply {
     QString networkReason;
     QByteArray body;
     QString model; // the model it was asked for
+    QString key;   // the key it was asked with: never in the failure
 };
 [[nodiscard]] Failure ofServer(const Reply &reply);
 // A program that stopped without an answer, and what it said instead. One

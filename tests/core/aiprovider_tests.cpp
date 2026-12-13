@@ -311,6 +311,35 @@ private slots:
         QCOMPARE(Ai::aboutTheModel(failureOf(outcome)), expected.code() == Code::AiNoModel);
     }
 
+    // Some servers say the key back to whoever used it; an app may log or show
+    // what they said (#8, as jellespijker/omabook#329).
+    void aKeyAServerSaysBackIsBlanked() {
+        const QString key = QStringLiteral("sk-secret-123");
+        FakeServer anthropic(500, errorSaying("api_error", "no use for " + key + " here"));
+        AnthropicProvider api(key, anthropic.url());
+        QCOMPARE(failureOf(ask(api, asking(QStringLiteral("p")))), Failure(Code::AiAnswered, {anthropic.url(), "no use for *** here"}));
+
+        FakeServer openAi(429, errorSaying("rate_limit_exceeded", key + " is over its limit"));
+        OpenAiProvider streamed(openAi.url(), key);
+        streamed.setStreamed(true);
+        QCOMPARE(failureOf(askStreamed(streamed, asking(QStringLiteral("p"))).outcome),
+                 Failure(Code::AiLimited, {openAi.url(), "*** is over its limit"}));
+
+        QCOMPARE(Ai::ofServer({.where = QStringLiteral("W"),
+                               .status = 0,
+                               .timedOut = false,
+                               .networkReason = "refused " + key,
+                               .body = {},
+                               .model = {},
+                               .key = key}),
+                 Failure(Code::AiUnreachable, {"W", "refused ***"}));
+
+        // A key this short is no secret worth blanking words for.
+        FakeServer shortKey(500, errorSaying("api_error", "the k in kind"));
+        AnthropicProvider k(QStringLiteral("k"), shortKey.url());
+        QCOMPARE(failureOf(ask(k, asking(QStringLiteral("p")))), Failure(Code::AiAnswered, {shortKey.url(), "the k in kind"}));
+    }
+
     void aServerNobodyRunsIsUnreachable() {
         QString url;
         {
